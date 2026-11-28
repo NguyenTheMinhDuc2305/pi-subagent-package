@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0]
+
+- Explicit per-agent `mcp: [server-name]` allowlist. Uses global and trusted-project MCP config, rejects missing/disabled servers, and excludes unlisted servers.
+- Loads MCP, codemode and tool-search SDK integrations, extends tool allowlists for MCP, and emits shutdown before disposing child sessions.
+- BrowserMCP live test via production `runChild` succeeded with Anthropic OAuth. Browser tab isolation/cleanup remains the agent/server's responsibility.
+- Unit tests for MCP declaration validation and server filtering.
+
 ## [0.2.1]
 
 - Updated tool descriptions, commands and README for sticky account failover with custom-multi-account-package 0.3.1+: keep the last usable account even when shared, without load balancing. Account selection logic lives in the multi-account package; update both packages together.

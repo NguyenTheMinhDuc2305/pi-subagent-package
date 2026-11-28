@@ -9,6 +9,15 @@ Subagents for [Pi](https://pi.dev/) that **remember** and run on **the model you
 
 ## Install
 
+Pinned GitHub releases:
+
+```powershell
+pi install git:github.com/NguyenTheMinhDuc2305/multi-account-package@v0.3.1
+pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.3.0
+```
+
+Version 0.3.0 adds per-agent MCP opt-in. For local development:
+
 ```bash
 pi -e /path/to/custom-multi-account-package -e /path/to/custom-pi-subagent-package
 # Or install the local checkouts:
@@ -19,6 +28,27 @@ pi install /path/to/custom-pi-subagent-package
 Requires Pi 1.6 (Node ≥ 22.19). Use multi-account **0.3.1+** with subagent **0.2.1+** for the policy documented here; older tags still describe/use load balancing. The multi-account package remains optional.
 
 After pushing these changes, the GitHub sources are `git:github.com/NguyenTheMinhDuc2305/multi-account-package` and `git:github.com/NguyenTheMinhDuc2305/pi-subagent-package`. Do not load both a local and GitHub copy of the same package.
+
+## MCP for individual agents
+
+Agents can now explicitly opt into configured MCP servers:
+
+```markdown
+---
+name: browser
+description: Browse public pages using BrowserMCP
+mcp: [browsermcp]
+tools: read
+---
+Use BrowserMCP for browsing. Open your own new tab and close it when done.
+Never access other agents' or the user's existing tabs without permission.
+```
+
+Save this as `<agentDir>/agents/browser.md` (normally `~/.pi/agent/agents/browser.md`). Configure `browsermcp` in that same agent directory's `mcp.json`; project MCP configuration is used only in trusted projects. Missing or disabled named servers fail the run. Other servers are not connected. No `mcp:` means no MCP.
+
+The child loads Pi's MCP, codemode and tool-search integrations explicitly. Direct tools wait up to 30 seconds at prompt startup; indirect tools wait when used. Browser pairing still needs your approval in Chrome. MCP tools and discovery helpers are added alongside the agent's built-in tool allowlist. Connections are shut down at the end of the run. Browser tabs are NOT automatically cleaned up or reserved by this package: agents must use their own tabs, and tab isolation remains the MCP server's responsibility. MCP servers have the permissions of your user account, not a filesystem sandbox.
+
+Compatibility note: Pi 1.6's MCP config loader is internal; this integration resolves it relative to the installed SDK. Re-test when upgrading Pi.
 
 ## Agents
 
@@ -139,7 +169,8 @@ Each agent runs in its own Pi session, created **isolated** (no extensions, no s
 | Add an agent (`.md`: instructions, model, tools) | ✅ | In `~/.pi/agent/agents/` or `<project>/.pi/agents/` |
 | Another package ships its own agents | ❌ | Only this package's `agents/` and the two folders above are read |
 | An agent uses **skills** | ❌ | Agent sessions are created with `noSkills: true` |
-| An agent uses **tools from extensions** (web search, MCP, …) | ❌ | Agent sessions load no extensions |
+| An agent uses **MCP tools** | ✅ | Explicit `mcp: [server-name]` allowlist |
+| An agent uses other extension tools | ❌ | General extension loading is still disabled |
 | Prompt templates (`/commands`) | n/a | They are commands for the person typing; agents do not use them |
 
 ### Planned
@@ -156,14 +187,14 @@ Pi's SDK already has what is needed (`DefaultResourceLoader` takes `additionalSk
 
 ## Limits
 
-- Agents load no extensions and no skills yet (see [Planned](#planned)), so tools that extensions provide (e.g. web search tools) are not available to them.
+- Agents load no skills or arbitrary extensions yet. Only explicitly allowed MCP servers and their SDK integrations are loaded.
 - An agent cannot launch other agents, and cannot ask the caller questions.
 - Agents run in this Pi process: closing Pi stops them (their session is kept and continues on the next call).
 - The live row and the `/agent-model` menu need the TUI; they are not covered by the automated tests (the commands and the tool are).
 
 ## Testing and BrowserMCP compatibility
 
-See [TESTING.md](TESTING.md) for reproducible account/resume/parallel/failover checks and the live BrowserMCP diagnostic (`scripts/check-browsermcp.mjs`). Anthropic OAuth successfully called real BrowserMCP tools in an explicitly wired SDK session. **Production subagents still do not load MCP**; the diagnostic does not enable it for them.
+See [TESTING.md](TESTING.md) for reproducible account/resume/parallel/failover checks and the live BrowserMCP diagnostic (`scripts/check-browsermcp.mjs`). Anthropic OAuth successfully called real BrowserMCP tools in an explicitly wired SDK session. Production subagents now support explicit `mcp:` configuration as described above; the standalone diagnostic remains useful for isolating connection errors.
 
 ## Development
 

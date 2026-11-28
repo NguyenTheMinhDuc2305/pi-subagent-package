@@ -22,6 +22,7 @@ import {
 import type { AgentDefinition } from "./agents.ts";
 import type { ThinkingLevel } from "./models.ts";
 import { countMessages } from "./sessions.ts";
+import { mcpFactories } from "./mcp.ts";
 
 /** The parts of Pi's model registry (ctx.modelRegistry) used to copy the caller's providers. */
 export interface ParentProviders {
@@ -107,6 +108,9 @@ export async function runChild(run: ChildRun): Promise<ChildResult> {
 		agentDir: run.agentDir,
 		settingsManager,
 		noExtensions: true,
+		extensionFactories: run.agent.mcp?.length
+			? await mcpFactories(run.agent.mcp, run.agentDir, run.cwd, run.projectTrusted === true)
+			: [],
 		noSkills: true,
 		noPromptTemplates: true,
 		noThemes: true,
@@ -128,7 +132,9 @@ export async function runChild(run: ChildRun): Promise<ChildResult> {
 		modelRuntime: runtime,
 		model,
 		...(thinking ? { thinkingLevel: thinking } : {}),
-		...(run.agent.tools ? { tools: run.agent.tools } : {}),
+		...(run.agent.tools ? { tools: run.agent.mcp?.length
+			? [...run.agent.tools, "codemode", "tool_search", ...run.agent.mcp.map(name => `mcp__${name.replace(/-/g, "_")}__*`)]
+			: run.agent.tools } : {}),
 		resourceLoader,
 		sessionManager,
 		settingsManager,
@@ -155,6 +161,10 @@ export async function runChild(run: ChildRun): Promise<ChildResult> {
 	} finally {
 		run.signal?.removeEventListener("abort", abort);
 		unsubscribe();
-		session.dispose();
+		try {
+			await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+		} finally {
+			session.dispose();
+		}
 	}
 }

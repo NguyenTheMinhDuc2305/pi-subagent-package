@@ -27,6 +27,8 @@ export interface AgentDefinition {
 	model?: string;
 	thinking?: ThinkingLevel;
 	tools?: string[];
+	/** Explicit MCP server allowlist; omitted means no MCP. */
+	mcp?: string[];
 	/** Appended to Pi's system prompt for this agent. */
 	instructions: string;
 	source: AgentSource;
@@ -36,7 +38,7 @@ export interface AgentDefinition {
 /** Agent names are also file names (its session), so keep them simple. */
 export const AGENT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
-type Frontmatter = { name?: unknown; description?: unknown; model?: unknown; thinking?: unknown; tools?: unknown };
+type Frontmatter = { name?: unknown; description?: unknown; model?: unknown; thinking?: unknown; tools?: unknown; mcp?: unknown };
 
 /** `tools: read, bash` and `tools: [read, bash]` are both valid YAML; accept either. */
 function toolList(value: unknown): string[] | undefined {
@@ -62,12 +64,16 @@ export function parseAgent(content: string, filePath: string, source: AgentSourc
 	if (frontmatter.thinking !== undefined && !isThinkingLevel(frontmatter.thinking)) {
 		return { error: `${filePath}: "thinking" must be off, minimal, low, medium, high, xhigh or max` };
 	}
+	if (frontmatter.mcp !== undefined && (!Array.isArray(frontmatter.mcp) || frontmatter.mcp.some((v) => typeof v !== "string" || !/^[a-zA-Z0-9_-]+$/.test(v)))) {
+		return { error: `${filePath}: "mcp" must be an array of server names` };
+	}
 	return {
 		name,
 		description: description.trim(),
 		...(typeof frontmatter.model === "string" ? { model: frontmatter.model.trim() } : {}),
 		...(isThinkingLevel(frontmatter.thinking) ? { thinking: frontmatter.thinking } : {}),
 		...(toolList(frontmatter.tools) ? { tools: toolList(frontmatter.tools) } : {}),
+		...(Array.isArray(frontmatter.mcp) ? { mcp: [...new Set(frontmatter.mcp as string[])] } : {}),
 		instructions: body.trim(),
 		source,
 		filePath,

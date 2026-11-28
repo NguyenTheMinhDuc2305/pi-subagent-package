@@ -1,5 +1,11 @@
 # Testing the account and subagent packages
 
+## Update: opt-in MCP support
+
+The current local implementation supports `mcp: [browsermcp]` in agent frontmatter. See README for configuration and limitations. A live test through the production `runChild` function with Anthropic OAuth (`claude-opus-5-5`) and BrowserMCP 2.5.0 successfully opened a new example.com tab, read **Example Domain**, and closed the tab, with `tools: [read]` plus the MCP allowlist. This validates the child executor; the complete parent `subagent` tool path with MCP has not yet been live-tested.
+
+Unit tests now include MCP opt-in parsing and server allowlist validation. The historical results below describe version 0.2.1 before this integration; statements there about production MCP being unavailable apply only to that older version.
+
 ## 1. Automated checks (fake upstream; no real model quota)
 
 Run in each repository:
