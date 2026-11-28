@@ -66,3 +66,11 @@ test("the caller's providers are copied: native providers as such, others by con
 	assert.deepEqual(copyProviders(runtime as never, parent), ["anthropic-account-2", "anthropic"]);
 	assert.deepEqual(calls, ["native:anthropic-account-2", "config:anthropic"]);
 });
+
+test("the row shows the pool and every account change of the run", () => {
+	const run = { ...newRun("researcher", "dig"), status: "running" as const, model: "anthropic-account-3/claude-opus-4-8", pool: "anthropic" };
+	run.switches.push("anthropic-account-2 → anthropic-account-3 (rate_limit (429))");
+	const text = renderRuns([run], false, plain);
+	assert.match(text, /^⏳ researcher · anthropic-account-3\/claude-opus-4-8 · pool anthropic · new session/);
+	assert.match(text, /\n {3}⇄ anthropic-account-2 → anthropic-account-3 \(rate_limit \(429\)\)/);
+});

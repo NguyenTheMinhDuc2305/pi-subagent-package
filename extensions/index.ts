@@ -8,8 +8,12 @@
  *           /agent-reset <agent>                      start the agent's session over
  * Agents:   this package's agents/, ~/.pi/agent/agents/*.md, <project>/.pi/agents/*.md (trusted)
  *
- * Agents run in this Pi process (Pi SDK) with the providers this Pi has registered, so accounts
- * from pi-multiple-account-package (`anthropic-account-2/…`) can be chosen per agent.
+ * Agents run in this Pi process (Pi SDK) with the providers this Pi has registered.
+ *
+ * With pi-multiple-account-package, an agent follows a pool, not an account: its model's pool
+ * gives it an account for each run (its previous one when free, else one nobody else uses), and
+ * the package moves it to the next account when one runs out. Without that package, the model's
+ * provider is used as given.
  */
 import {
 	CONFIG_DIR_NAME,
@@ -39,6 +43,27 @@ const PACKAGE_AGENTS_DIR = fileURLToPath(new URL("../agents/", import.meta.url))
 const MAX_TASKS = 8;
 const CONCURRENCY = 4;
 const PER_TASK_BYTES = 50 * 1024;
+
+/** pi.events channels of pi-multiple-account-package. */
+const MULTI = {
+	acquire: "multiple-account:acquire",
+	release: "multiple-account:release",
+	poolOf: "multiple-account:pool-of",
+	switched: "multiple-account:switched",
+} as const;
+
+/** What the multi-account package says about a model (and the account it gave a run). */
+interface PoolAnswer {
+	pooled: boolean;
+	family?: string;
+	pool?: string;
+	/** `family/model` for pool-of; `account/model` for acquire. */
+	model?: string;
+	accounts?: string[];
+	account?: string;
+	reason?: string;
+	error?: string;
+}
 
 interface Details {
 	mode: "single" | "parallel";
@@ -113,12 +138,34 @@ export default function subagents(pi: ExtensionAPI) {
 			parentThinking: ctx.thinkingLevel,
 		});
 
+	/**
+	 * Ask the multi-account package (synchronously, through pi.events). Undefined when it is not
+	 * installed: agents then use their model's provider as given.
+	 */
+	const askMulti = (channel: string, data: Record<string, unknown>): PoolAnswer | undefined => {
+		let answer: PoolAnswer | undefined;
+		pi.events.emit(channel, { ...data, reply: (r: PoolAnswer) => (answer ??= r) });
+		return answer;
+	};
+	const poolOf = (ref: string | undefined): PoolAnswer | undefined => (ref?.includes("/") ? askMulti(MULTI.poolOf, { model: ref }) : undefined);
+
+	/** Runs in progress by agent session id, to show account changes the multi-account package reports. */
+	const live = new Map<string, { view: RunView; emit: () => void }>();
+	pi.events.on(MULTI.switched, (data) => {
+		const d = data as { sessionId?: string; from?: string; to?: string; reason?: string; model?: string };
+		const entry = d.sessionId ? live.get(d.sessionId) : undefined;
+		if (!entry) return;
+		entry.view.switches.push(`${d.from} \u2192 ${d.to} (${d.reason})`);
+		if (d.model) entry.view.model = d.model;
+		entry.emit();
+	});
+
 	const say = (ctx: ExtensionContext, message: string, level: Level = "info") => {
 		if (ctx.hasUI) ctx.ui.notify(message, level);
 		else (level === "error" ? console.error : console.log)(message);
 	};
 
-	const snapshot = (runs: RunView[]): RunView[] => runs.map((r) => ({ ...r, items: [...r.items], usage: { ...r.usage } }));
+	const snapshot = (runs: RunView[]): RunView[] => runs.map((r) => ({ ...r, items: [...r.items], switches: [...r.switches], usage: { ...r.usage } }));
 	const isFailed = (r: RunView) => r.status === "failed" || r.status === "aborted";
 
 	// ---- tool -----------------------------------------------------------------------------------
@@ -135,7 +182,7 @@ export default function subagents(pi: ExtensionAPI) {
 			"Delegate a task to a named agent that runs in its own Pi session.",
 			"Each agent keeps one session per project and continues it on every call, so it remembers its earlier work; fresh: true starts it over.",
 			"The agent does not see this conversation: put what it needs in the task.",
-			"model (optional, this call only): provider/model[:thinking]; an account such as anthropic-account-2/<model> works.",
+			"model (optional, this call only): provider/model[:thinking]. With account pools, the model's pool gives the agent a free account.",
 			`Several at once: tasks: [{agent, task, model?, fresh?}] (max ${MAX_TASKS}, ${CONCURRENCY} at a time, one task per agent).`,
 		].join(" "),
 		promptSnippet: "Delegate a task to a named agent that has its own persistent session",
@@ -188,6 +235,18 @@ export default function subagents(pi: ExtensionAPI) {
 				view.model = choice.ref;
 				view.thinking = choice.thinking;
 				let release: (() => void) | undefined;
+				let leased: string | undefined;
+				/** An account from the model's pool for this run (multi-account package), else the model as given. */
+				const pickModel = (sessionId: string): string | undefined => {
+					const got = askMulti(MULTI.acquire, { model: choice.ref, sessionId, owner: paths.file, label: `agent ${agent.name}` });
+					if (!got?.pooled) return undefined;
+					if (got.error) throw new Error(got.error);
+					leased = sessionId;
+					live.set(sessionId, { view, emit });
+					view.pool = got.pool;
+					if (got.model) view.model = got.model;
+					return got.model;
+				};
 				try {
 					release = acquireLock(paths, agent.name);
 					if (item.fresh) archiveSession(paths, agent.name);
@@ -205,6 +264,7 @@ export default function subagents(pi: ExtensionAPI) {
 						parentProviders: ctx.modelRegistry,
 						projectTrusted: ctx.isProjectTrusted(),
 						signal,
+						pickModel,
 						onStart: (info) => {
 							view.model = info.model;
 							view.thinking = info.thinking;
@@ -222,13 +282,17 @@ export default function subagents(pi: ExtensionAPI) {
 					view.status = signal?.aborted ? "aborted" : "failed";
 					view.error = error instanceof Error ? error.message : String(error);
 				} finally {
+					if (leased) {
+						live.delete(leased);
+						pi.events.emit(MULTI.release, { sessionId: leased });
+					}
 					release?.();
 					emit();
 				}
 			});
 
 			const footer = (r: RunView) =>
-				`[${r.agent} · ${r.model ?? "?"}${r.thinking && r.thinking !== "off" ? `:${r.thinking}` : ""} · ${r.priorMessages > 0 ? `continued its session (${r.priorMessages} earlier messages)` : "new session"} · ${r.sessionFile}]`;
+				`[${r.agent} · ${r.model ?? "?"}${r.thinking && r.thinking !== "off" ? `:${r.thinking}` : ""}${r.pool ? ` · pool ${r.pool}` : ""}${r.switches.length > 0 ? ` · switched ${r.switches.join(", ")}` : ""} · ${r.priorMessages > 0 ? `continued its session (${r.priorMessages} earlier messages)` : "new session"} · ${r.sessionFile}]`;
 			const answer = (r: RunView, maxBytes?: number) =>
 				isFailed(r) ? `${r.status}: ${r.error ?? "(no details)"}${r.output ? `\n\nPartial answer:\n${r.output}` : ""}` : truncate(r.output || "(no answer)", maxBytes);
 			const text =
@@ -304,14 +368,16 @@ export default function subagents(pi: ExtensionAPI) {
 				const choice = modelFor(a, ctx);
 				const paths = sessionPaths(agentDir, ctx.cwd, a.name);
 				const messages = countMessages(paths.file);
+				const pool = poolOf(choice.ref);
 				lines.push(
 					"",
 					`${a.name} (${a.source}) — ${a.description}`,
 					`  model:   ${formatChoice(choice)}  (${sourceLabel[choice.source]})`,
+					...(pool?.pooled ? [`  pool:    ${pool.pool} · ${pool.accounts?.join(", ") || "no account"} (each run takes a free one)`] : []),
 					`  session: ${messages > 0 ? `${messages} messages` : "not started"} · ${paths.file}`,
 				);
 			}
-			lines.push("", "Change a model or account: /agent-model <agent> [provider/model[:thinking] | account | reset]", "Start over: /agent-reset <agent>");
+			lines.push("", "Change a model: /agent-model <agent> [provider/model[:thinking] | account | reset]", "Start over: /agent-reset <agent>");
 			if (errors.length > 0) lines.push("", `Problems: ${errors.join("; ")}`);
 			say(ctx, lines.join("\n"));
 		},
@@ -386,9 +452,16 @@ export default function subagents(pi: ExtensionAPI) {
 				say(ctx, `${PREFIX}: ${exists.provider} is not logged in; log in with /login first`, "warning");
 				return;
 			}
-			settings.models[agent.name] = spec;
+			// With account pools an agent follows the model's pool, not one account: save the provider form.
+			const pool = poolOf(`${exists.provider}/${exists.id}`);
+			const { thinking } = splitThinking(spec);
+			const saved = pool?.pooled && pool.model ? `${pool.model}${thinking ? `:${thinking}` : ""}` : spec;
+			settings.models[agent.name] = saved;
 			writeSettings(settingsPath, settings);
-			say(ctx, `${PREFIX}: ${agent.name} now uses ${spec}; its session continues on the next call`);
+			const poolNote = pool?.pooled
+				? ` · pool ${pool.pool} (${pool.accounts?.join(", ") || "no account"}): each run takes a free account${saved !== spec ? `; agents follow pools, so ${exists.provider} is not pinned` : ""}`
+				: "";
+			say(ctx, `${PREFIX}: ${agent.name} now uses ${saved}${poolNote}; its session continues on the next call`);
 		},
 	});
 

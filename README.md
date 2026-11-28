@@ -1,16 +1,17 @@
 # pi-subagent-package
 
-Subagents for [Pi](https://pi.dev/) that **remember** and run on **the model or account you choose**.
+Subagents for [Pi](https://pi.dev/) that **remember** and run on **the model you choose**, spread over your accounts.
 
 - Each agent keeps **one Pi session per project** and continues it on every call, so it knows what it did before. Start it over with `/agent-reset`.
-- Each agent can use its own model, and so its own account: `/agent-model researcher anthropic-account-2` (accounts come from [pi-multiple-account-package](../pi-multiple-account-package), which works side by side with this package).
+- Each agent can use its own model: `/agent-model researcher anthropic/claude-opus-4-8:high`.
+- With [pi-multiple-account-package](https://github.com/NguyenTheMinhDuc2305/multi-account-package) installed too, an agent follows its model's **account pool**: each run takes an account nobody else is using (its previous one when free), agents running side by side get different accounts, and an agent whose account runs out moves to the next one by itself.
 - Agents run in this Pi process (Pi SDK): their tool calls stream into the subagent row, Claude Code style.
 
 ## Install
 
 ```bash
-pi install /path/to/pi-subagent-package
-pi install /path/to/pi-multiple-account-package     # optional: several accounts per provider
+pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.2.0
+pi install git:github.com/NguyenTheMinhDuc2305/multi-account-package@v0.3.0   # optional: several accounts and pools
 ```
 
 Requires Pi 1.6 (Node ≥ 22.19).
@@ -23,7 +24,7 @@ An agent is a markdown file: frontmatter, then the agent's instructions.
 ---
 name: researcher
 description: Researches a question and reports with sources
-model: anthropic-account-2/claude-opus-4-8     # optional; default: your session's model
+model: anthropic/claude-opus-4-8               # optional; default: your session's model
 thinking: high                                 # optional
 tools: read, grep, find, ls, bash              # optional allowlist; default: Pi's default tools
 ---
@@ -49,20 +50,32 @@ subagent({ tasks: [{ agent: "researcher", task: "…" }, { agent: "scout", task:
 
 - An agent does not see your conversation: the task must say what it needs. It does see its own earlier calls.
 - Parallel: up to 8 tasks, 4 at a time, one task per agent (an agent has one session).
-- The answer returned to the caller ends with which model ran it, whether the session continued, and the session file.
+- The answer returned to the caller ends with which model and account ran it (and the pool, and any account change), whether the session continued, and the session file.
 
-## Choosing an agent's model or account
+## Choosing an agent's model
 
 | Command | Effect |
 |---|---|
 | `/agent-model researcher` | Menu of available models (TUI); shows the current one otherwise |
-| `/agent-model researcher anthropic-account-2` | Same model, another account (like `/switch-account`) |
+| `/agent-model researcher anthropic-account-2` | Same model on another account; with account pools this means the model's pool (see below) |
 | `/agent-model researcher openai-codex/gpt-6-luna:high` | Another model and thinking level |
 | `/agent-model researcher reset` | Back to the agent file's model, else your session's |
 
 The choice is saved in `~/.pi/agent/subagent-package.json` and applies from the agent's next call; its session continues on the new model.
 
 Which model an agent uses, strongest first: the call's `model` → `/agent-model` → the agent file's `model:` → your session's current model (and thinking level).
+
+### Accounts (with pi-multiple-account-package)
+
+An agent follows a **pool, not an account**. Its model picks the pool (by default all logins of the provider, see that package's `/pool`), and each run takes an account from it:
+
+1. the account it used last time, if nobody uses it now and it is not cooling down (its prompt cache is there);
+2. else the first account by priority that nobody uses: not your main session, not another agent, not another Pi window;
+3. else the least used one.
+
+So `/agent-model researcher anthropic-account-2` is saved as `anthropic/<model>`: the account is not pinned. When the agent's account runs out during a run (limit, billing, login), the request goes to a free account of the pool and the row shows `⇄ anthropic-account-2 → anthropic-account-3 (rate_limit (429))`. `/agents` shows each agent's pool; `/pool` shows which agent uses which account.
+
+Without that package an agent uses its model's provider as given.
 
 ## Sessions (resume)
 
@@ -106,7 +119,7 @@ my-package/
 └── themes/
 ```
 
-Packages work together: a later package can call the `subagent` tool of this one, and use the accounts of pi-multiple-account-package.
+Packages work together: a later package can call the `subagent` tool of this one, and use the accounts and pools of pi-multiple-account-package.
 
 ### For subagents: what is supported
 
@@ -145,14 +158,14 @@ Pi's SDK already has what is needed (`DefaultResourceLoader` takes `additionalSk
 npm install
 npm run check      # tsc --noEmit
 npm test           # unit tests
-npm run e2e        # real pi + pi-multiple-account-package + fake accounts and upstream (no real account)
+npm run e2e        # real pi + the multi-account package (sibling folder) + fake accounts and upstream (no real account)
 ```
 
 ```
 extensions/index.ts   Pi glue: subagent tool, /agents, /agent-model, /agent-reset, agent list in the prompt
 src/child.ts          one run in an agent's session (Pi SDK)
 src/agents.ts         agent files                                    (pure)
-src/models.ts         which model/account an agent uses              (pure)
+src/models.ts         which model an agent uses                      (pure)
 src/sessions.ts       session files, archive, lock
 src/settings.ts       saved /agent-model choices
 src/progress.ts       live view from session events                  (pure)

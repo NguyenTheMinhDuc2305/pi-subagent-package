@@ -4,10 +4,13 @@
 //   npm run e2e                       (or: node scripts/e2e.mjs [--keep])
 //   MULTI_ACCOUNT_PKG=<path> npm run e2e   (default: the multi-account package in a sibling folder)
 //
-// Accounts: anthropic = key A, anthropic-account-2 = key B. The fake upstream tells the parent
-// session (it offers the `subagent` tool) from an agent's session (it does not). The parent obeys
-// prompts of the form `CALL:{json}` by calling `subagent` with that input; an agent answers with the
-// key it was called with and how many messages it received, which shows its account and memory.
+// Accounts: anthropic = key A, anthropic-account-2 = key B, anthropic-account-3 = key C; together
+// they form the pool "anthropic". The parent session runs on A (and so holds it); agents take free
+// accounts from the pool. Keys in `limited` answer 429, like an account that ran out.
+// The fake upstream tells the parent session (it offers the `subagent` tool) from an agent's session
+// (it does not). The parent obeys prompts of the form `CALL:{json}` by calling `subagent` with that
+// input; an agent answers with the key it was called with and how many messages it received, which
+// shows its account and memory.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -17,7 +20,7 @@ import { fileURLToPath } from "node:url";
 
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // The multi-account package in a sibling folder, whatever the folder is called locally.
-const SIBLINGS = ["custom-multi-agent-package", "multi-agent-package", "pi-multiple-account-package"];
+const SIBLINGS = ["custom-multi-account-package", "multi-account-package", "custom-multi-agent-package", "multi-agent-package", "pi-multiple-account-package"];
 const MULTI = resolve(
 	process.env.MULTI_ACCOUNT_PKG ??
 		SIBLINGS.map((name) => join(PKG, "..", name)).find((p) => existsSync(join(p, "extensions", "index.ts"))) ??
@@ -27,6 +30,8 @@ const KEEP = process.argv.includes("--keep");
 const MODEL = "claude-opus-4-8";
 const A = "sk-ant-api03-fake-A";
 const B = "sk-ant-api03-fake-B";
+const C = "sk-ant-api03-fake-C";
+const limited = new Set();
 if (!existsSync(join(MULTI, "extensions", "index.ts"))) {
 	console.error(`multi-account package not found (looked for ${SIBLINGS.join(", ")} next to this package; set MULTI_ACCOUNT_PKG)`);
 	process.exit(1);
@@ -48,6 +53,10 @@ const server = http.createServer((req, res) => {
 		const parent = tools.includes("subagent");
 		const agent = parent ? "parent" : system.includes("MARKER-RESEARCHER") ? "researcher" : system.includes("You are a scout") ? "scout" : "other";
 		seen.push({ key, agent, messages: messages.length });
+		if (limited.has(key)) {
+			res.writeHead(429, { "content-type": "application/json", "retry-after": "120" });
+			return res.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "rate limit" } }));
+		}
 
 		res.writeHead(200, { "content-type": "text/event-stream" });
 		const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -82,8 +91,18 @@ const dir = mkdtempSync(join(tmpdir(), "pi-subagent-e2e-"));
 const project = join(dir, "project");
 mkdirSync(project);
 mkdirSync(join(dir, "agents"));
-writeFileSync(join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: A }, "anthropic-account-2": { type: "api_key", key: B } }));
-writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: upstream }, "anthropic-account-2": { baseUrl: upstream } } }));
+writeFileSync(
+	join(dir, "auth.json"),
+	JSON.stringify({
+		anthropic: { type: "api_key", key: A },
+		"anthropic-account-2": { type: "api_key", key: B },
+		"anthropic-account-3": { type: "api_key", key: C },
+	}),
+);
+writeFileSync(
+	join(dir, "models.json"),
+	JSON.stringify({ providers: { anthropic: { baseUrl: upstream }, "anthropic-account-2": { baseUrl: upstream }, "anthropic-account-3": { baseUrl: upstream } } }),
+);
 writeFileSync(
 	join(dir, "agents", "researcher.md"),
 	"---\nname: researcher\ndescription: Researches a question\n---\nMARKER-RESEARCHER. You research and report.\n",
@@ -141,42 +160,48 @@ try {
 		["shows the user's researcher", /researcher \(user\)/.test(out)],
 		["shows the packaged agents", /scout \(package\)/.test(out) && /worker \(package\)/.test(out) && /reviewer \(package\)/.test(out)],
 		["default model is the caller's", /model: {3}anthropic\/claude-opus-4-8:medium {2}\(same as your session\)/.test(out)],
+		["the model's pool is shown", /pool: {4}anthropic · anthropic, anthropic-account-2, anthropic-account-3 \(each run takes a free one\)/.test(out)],
 	]);
 
-	await scenario("2. First call: new session, caller's model (account 1)", delegate({ agent: "researcher", task: "find X" }), (out, calls) => [
-		["agent ran on key A", child(calls, "researcher").map((c) => c.key).join() === A],
+	await scenario("2. First call: new session, a free account of the pool (the parent holds account 1)", delegate({ agent: "researcher", task: "find X" }), (out, calls) => [
+		["agent ran on key B", child(calls, "researcher").map((c) => c.key).join() === B],
 		["agent saw only the task (new session)", child(calls, "researcher")[0]?.messages === 1],
-		["the parent received the agent's answer", /PARENT GOT: \[researcher by key sk-ant-api03-fake-A; saw 1 messages\]/.test(out)],
-		["the answer says it was a new session", /new session/.test(out)],
+		["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
+		["the parent received the agent's answer", /PARENT GOT: \[researcher by key sk-ant-api03-fake-B; saw 1 messages\]/.test(out)],
+		["the footer names the account and the pool", /\[researcher · anthropic-account-2\/claude-opus-4-8:medium · pool anthropic · new session/.test(out)],
 	]);
 
-	await scenario("3. Choose account 2 for the agent (account name only)", ["-p", "/agent-model researcher anthropic-account-2"], (out, calls) => [
-		["saved with the same model id", /researcher now uses anthropic-account-2\/claude-opus-4-8/.test(out)],
+	await scenario("3. Choosing an account for an agent means its pool", ["-p", "/agent-model researcher anthropic-account-3"], (out, calls) => [
+		[
+			"saved as the provider's model, not pinned",
+			/researcher now uses anthropic\/claude-opus-4-8 · pool anthropic \(anthropic, anthropic-account-2, anthropic-account-3\): each run takes a free account; agents follow pools, so anthropic-account-3 is not pinned/.test(out),
+		],
+		["written to the settings", JSON.parse(readFileSync(join(dir, "subagent-package.json"), "utf8")).models?.researcher === "anthropic/claude-opus-4-8"],
 		["no model request", calls.length === 0],
 	]);
 
-	await scenario("4. Second call: same session continues, on account 2", delegate({ agent: "researcher", task: "now find Y" }), (out, calls) => [
-		["agent ran on key B", child(calls, "researcher").map((c) => c.key).join() === B],
+	await scenario("4. Second call: same session, same account (it is free)", delegate({ agent: "researcher", task: "now find Y" }), (out, calls) => [
+		["agent ran on key B again", child(calls, "researcher").map((c) => c.key).join() === B],
 		["agent saw its earlier call (3 messages)", child(calls, "researcher")[0]?.messages === 3],
 		["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
 		["the answer says the session continued", /continued its session \(2 earlier messages\)/.test(out)],
 	]);
 
-	await scenario("5. A model for one call only", delegate({ agent: "researcher", task: "and Z", model: `anthropic/${MODEL}` }), (out, calls) => [
-		["this call ran on key A", child(calls, "researcher").map((c) => c.key).join() === A],
+	await scenario("5. A model for one call only still follows the pool", delegate({ agent: "researcher", task: "and Z", model: `anthropic-account-3/${MODEL}` }), (out, calls) => [
+		["kept its account (key B)", child(calls, "researcher").map((c) => c.key).join() === B],
 		["still the same session (5 messages)", child(calls, "researcher")[0]?.messages === 5],
 	]);
 
 	await scenario("6. /agents shows the saved choice and the session", ["-p", "/agents"], (out) => [
-		["saved account shown", /model: {3}anthropic-account-2\/claude-opus-4-8 {2}\(set with \/agent-model\)/.test(out)],
+		["saved model shown", /model: {3}anthropic\/claude-opus-4-8 {2}\(set with \/agent-model\)/.test(out)],
 		["session has 6 messages", /session: 6 messages/.test(out)],
 	]);
 
-	await scenario("6b. The session file records each model change", ["-p", "/agents"], () => {
+	await scenario("6b. The session file records the account it ran on", ["-p", "/agents"], () => {
 		const file = join(sessionDir(), "researcher.jsonl");
 		const entries = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 		const changes = entries.filter((e) => e.type === "model_change").map((e) => e.provider);
-		return [["anthropic → account 2 → anthropic recorded", changes.join() === "anthropic,anthropic-account-2,anthropic"]];
+		return [["account 2 recorded once", changes.join() === "anthropic-account-2"]];
 	});
 
 	await scenario("7. Start the agent over", ["-p", "/agent-reset researcher"], (out) => [
@@ -184,29 +209,43 @@ try {
 		["archive file exists", existsSync(join(sessionDir(), "archive")) && readdirSync(join(sessionDir(), "archive")).length === 1],
 	]);
 
-	await scenario("8. After the reset: new session, saved account kept", delegate({ agent: "researcher", task: "start again" }), (out, calls) => [
+	await scenario("8. After the reset: new session, still its last account", delegate({ agent: "researcher", task: "start again" }), (out, calls) => [
 		["agent ran on key B", child(calls, "researcher").map((c) => c.key).join() === B],
 		["new session (1 message)", child(calls, "researcher")[0]?.messages === 1],
 	]);
 
 	await scenario(
-		"9. Two agents in parallel, each on its own model",
+		"9. Two agents in parallel spread over the free accounts",
 		delegate({ tasks: [{ agent: "researcher", task: "part 1" }, { agent: "scout", task: "part 2" }] }),
 		(out, calls) => [
 			["researcher on key B, continuing (3 messages)", child(calls, "researcher")[0]?.key === B && child(calls, "researcher")[0]?.messages === 3],
-			["scout on key A (caller's model), new session", child(calls, "scout")[0]?.key === A && child(calls, "scout")[0]?.messages === 1],
+			["scout on key C (A is the parent's, B the researcher's)", child(calls, "scout").map((c) => c.key).join() === C],
+			["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
 			["both answers reached the parent", /Parallel: 2\/2 succeeded/.test(out)],
 		],
 	);
 
-	await scenario("10. Back to the default model", ["-p", "/agent-model researcher reset"], (out) => [
+	limited.add(B);
+	await scenario("10. The agent's account runs out mid-use: it moves to a free one", delegate({ agent: "researcher", task: "part 2" }), (out, calls) => [
+		["tried B, then C", child(calls, "researcher").map((c) => c.key).join() === `${B},${C}`],
+		["the answer came from C", /PARENT GOT: \[researcher by key sk-ant-api03-fake-C;/.test(out)],
+		["the footer shows the change", /\[researcher · anthropic-account-3\/claude-opus-4-8:medium · pool anthropic · switched anthropic-account-2 → anthropic-account-3 \(rate_limit \(429\)\)/.test(out)],
+		["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
+	]);
+
+	await scenario("11. Next call: account 2 is cooling (shared), the agent stays on account 3", delegate({ agent: "researcher", task: "part 3" }), (out, calls) => [
+		["only key C, no new try on B", child(calls, "researcher").map((c) => c.key).join() === C],
+	]);
+	limited.clear();
+
+	await scenario("12. Back to the default model", ["-p", "/agent-model researcher reset"], (out) => [
 		["reset to the caller's model", /researcher is back to anthropic\/claude-opus-4-8:medium \(same as your session\)/.test(out)],
 	]);
 
-	await scenario("11. Unknown agent and a bad model", ["-p", "/agent-model researcher nobody/none"], (out) => [
+	await scenario("13. A bad model", ["-p", "/agent-model researcher nobody/none"], (out) => [
 		["bad model refused", /unknown model "nobody\/none"/.test(out)],
 	]);
-	await scenario("12. Unknown agent", delegate({ agent: "ghost", task: "x" }), (out, calls) => [
+	await scenario("14. Unknown agent", delegate({ agent: "ghost", task: "x" }), (out, calls) => [
 		["the parent is told which agents exist", /PARENT GOT: Unknown agent: ghost\. Agents: .*researcher/.test(out)],
 		["no agent request", calls.every((c) => c.agent === "parent")],
 	]);

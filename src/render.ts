@@ -1,7 +1,8 @@
 /**
  * Text of the subagent tool row, Claude Code style:
  *
- *   ⏳ researcher · anthropic-account-2/claude-opus-4-8 · continues (12 earlier messages)
+ *   ⏳ researcher · anthropic-account-2/claude-opus-4-8 · pool anthropic · continues (12 earlier messages)
+ *      ⇄ anthropic-account-2 → anthropic-account-3 (rate_limit (429))
  *      → $ npm test
  *      → read src/app.ts:1-40
  *      "The failing test comes from …"
@@ -36,9 +37,11 @@ const preview = (text: string, lines: number) => text.split("\n").slice(0, lines
 
 export function renderRun(run: RunView, expanded: boolean, p: Paint): string {
 	const memory = run.status === "pending" ? "" : run.priorMessages > 0 ? ` · continues (${run.priorMessages} earlier messages)` : " · new session";
-	const head = `${icon(run, p)} ${p.fg("accent", p.bold(run.agent))}${run.model ? p.fg("muted", ` · ${run.model}${run.thinking && run.thinking !== "off" ? `:${run.thinking}` : ""}`) : ""}${p.fg("dim", memory)}`;
+	const pool = run.pool ? ` · pool ${run.pool}` : "";
+	const head = `${icon(run, p)} ${p.fg("accent", p.bold(run.agent))}${run.model ? p.fg("muted", ` · ${run.model}${run.thinking && run.thinking !== "off" ? `:${run.thinking}` : ""}`) : ""}${p.fg("dim", `${pool}${memory}`)}`;
 	const lines = [head];
 	if (expanded) lines.push(`   ${p.fg("dim", `task: ${run.task}`)}`);
+	for (const change of run.switches ?? []) lines.push(`   ${p.fg("warning", `⇄ ${change}`)}`);
 
 	const steps = expanded ? run.items : run.items.slice(-COLLAPSED_STEPS);
 	const hidden = run.items.length - steps.length;

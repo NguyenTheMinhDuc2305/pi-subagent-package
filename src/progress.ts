@@ -16,10 +16,14 @@ export interface Usage {
 export interface RunView {
 	agent: string;
 	task: string;
-	/** `provider/model` the run actually uses (or will use). */
+	/** `provider/model` the run actually uses (or will use); the provider is the account. */
 	model?: string;
 	thinking?: string;
 	modelSource?: string;
+	/** Pool the account was taken from (with the multi-account package). */
+	pool?: string;
+	/** Account changes during the run: "anthropic-account-2 → anthropic-account-3 (rate_limit (429))". */
+	switches: string[];
 	status: RunStatus;
 	/** Messages the agent's session already had: > 0 means it continued its earlier work. */
 	priorMessages: number;
@@ -33,7 +37,7 @@ export interface RunView {
 export const emptyUsage = (): Usage => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 });
 
 export function newRun(agent: string, task: string): RunView {
-	return { agent, task, status: "pending", priorMessages: 0, items: [], usage: emptyUsage() };
+	return { agent, task, status: "pending", priorMessages: 0, items: [], switches: [], usage: emptyUsage() };
 }
 
 const short = (text: string, max: number) => {

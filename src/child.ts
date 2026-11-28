@@ -4,7 +4,9 @@
  * The session is created like a normal Pi session (same settings, logins and session format), with:
  *   - the agent's session file, reopened every time → the agent remembers its earlier work
  *   - the providers the calling Pi registered (e.g. pi-multiple-account-package's accounts
- *     `anthropic-account-2`), copied into the child's model runtime, so any account's model works
+ *     `anthropic-account-2`), copied into the child's model runtime, so any account's model works;
+ *     their requests still go through that package (its pools switch accounts when one runs out)
+ *   - the account for this run, when `pickModel` chooses one from the model's pool
  *   - the chosen model and thinking level, the agent's tool allowlist and its instructions
  *   - no extensions loaded in the child (its providers come from the parent instead)
  */
@@ -44,6 +46,12 @@ export interface ChildRun {
 	onEvent?: (event: { type: string; [key: string]: any }) => void;
 	/** Called once the model is resolved, before the first request. */
 	onStart?: (info: { model: string; thinking?: string; priorMessages: number }) => void;
+	/**
+	 * Called with the agent's session id before the model is resolved. Returns the model to use
+	 * instead (`account/model`: an account taken for this run), or undefined to keep `modelRef`.
+	 * May throw to refuse the run.
+	 */
+	pickModel?: (sessionId: string) => string | undefined;
 }
 
 export interface ChildResult {
@@ -72,16 +80,20 @@ export function copyProviders(runtime: Pick<Runtime, "registerNativeProvider" | 
 }
 
 export async function runChild(run: ChildRun): Promise<ChildResult> {
+	const priorMessages = countMessages(run.sessionFile);
+	const sessionManager = SessionManager.open(run.sessionFile, undefined, run.cwd);
+	const modelRef = run.pickModel?.(sessionManager.getSessionId()) ?? run.modelRef;
+
 	const runtime = await ModelRuntime.create();
 	copyProviders(runtime, run.parentProviders);
 	await runtime.refresh({ allowNetwork: false });
 
 	const resolved = resolveCliModel({
-		cliModel: run.modelRef,
+		cliModel: modelRef,
 		...(run.thinking ? { cliThinking: run.thinking } : {}),
 		modelRuntime: runtime,
 	});
-	if (resolved.error || !resolved.model) throw new Error(resolved.error ?? `model "${run.modelRef}" not found`);
+	if (resolved.error || !resolved.model) throw new Error(resolved.error ?? `model "${modelRef}" not found`);
 	const model = resolved.model as Model<any>;
 	const modelName = `${model.provider}/${model.id}`;
 	if (!runtime.getProviderAuthStatus(model.provider).configured) {
@@ -102,8 +114,6 @@ export async function runChild(run: ChildRun): Promise<ChildResult> {
 	});
 	await resourceLoader.reload();
 
-	const priorMessages = countMessages(run.sessionFile);
-	const sessionManager = SessionManager.open(run.sessionFile, undefined, run.cwd);
 	// Pi records the model of a new session, but not a different model given when an existing one
 	// is reopened. Record the change, so the file opened with `pi --session` resumes on this model.
 	const lastModel = [...sessionManager.getEntries()].reverse().find((e) => e.type === "model_change") as

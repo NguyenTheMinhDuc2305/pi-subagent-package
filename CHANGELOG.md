@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0]
+
+- With pi-multiple-account-package (0.3.0+): agents follow the account pool of their model instead of one account. Each run takes an account from the pool (its previous one when free, else one nobody uses, else the least used), so agents running side by side get different accounts; when the account runs out mid-run the request moves to a free one. The row and the answer's footer show the account, the pool and any change (`⇄ … → …`). `/agents` shows each agent's pool; `/agent-model <agent> <account>` saves the provider's model (the account is not pinned).
+- Without that package nothing changes.
+- Fixed: `npm run e2e` looked for the multi-account package in a folder that did not exist; it now finds the sibling folder.
+
 ## [0.1.0]
 
 - `subagent` tool: delegate a task to a named agent (`{agent, task}`), or to several in parallel (`{tasks: [...]}`, up to 8, 4 at a time). Agents run in this Pi process through the Pi SDK, with their tool calls shown live in the tool row (Ctrl+O expands).
