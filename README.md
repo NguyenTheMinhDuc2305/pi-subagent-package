@@ -161,6 +161,10 @@ Pi's SDK already has what is needed (`DefaultResourceLoader` takes `additionalSk
 - Agents run in this Pi process: closing Pi stops them (their session is kept and continues on the next call).
 - The live row and the `/agent-model` menu need the TUI; they are not covered by the automated tests (the commands and the tool are).
 
+## Testing and BrowserMCP compatibility
+
+See [TESTING.md](TESTING.md) for reproducible account/resume/parallel/failover checks and the live BrowserMCP diagnostic (`scripts/check-browsermcp.mjs`). Anthropic OAuth successfully called real BrowserMCP tools in an explicitly wired SDK session. **Production subagents still do not load MCP**; the diagnostic does not enable it for them.
+
 ## Development
 
 ```bash
