@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.1]
+
+- Bundle the `browser` agent with `mcp: [browsermcp]`: available immediately after installation without creating a user agents folder. Requires an already configured and enabled BrowserMCP server; no MCP configuration or browser permissions are changed automatically.
+- Browser instructions cover direct/indirect MCP discovery, new-tab ownership, cleanup, untrusted page content and stopping on pairing errors.
+- Verify bundled agent discovery, MCP opt-in and inclusion in the package archive.
+
 ## [0.3.0]
 
 - Explicit per-agent `mcp: [server-name]` allowlist. Uses global and trusted-project MCP config, rejects missing/disabled servers, and excludes unlisted servers.

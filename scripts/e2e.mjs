@@ -168,7 +168,7 @@ const sessionDir = () => {
 try {
 	await scenario("1. List agents", ["-p", "/agents"], (out) => [
 		["shows the user's researcher", /researcher \(user\)/.test(out)],
-		["shows the packaged agents", /scout \(package\)/.test(out) && /worker \(package\)/.test(out) && /reviewer \(package\)/.test(out)],
+		["shows the packaged agents (including browser without a user agents folder entry)", /browser \(package\)/.test(out) && /scout \(package\)/.test(out) && /worker \(package\)/.test(out) && /reviewer \(package\)/.test(out)],
 		["default model is the caller's", /model: {3}anthropic\/claude-opus-4-8:medium {2}\(same as your session\)/.test(out)],
 		["the model's pool is shown", /pool: {4}anthropic · anthropic-account-2, anthropic-account-3, anthropic \(keeps its last usable account; no load balancing\)/.test(out)],
 	]);

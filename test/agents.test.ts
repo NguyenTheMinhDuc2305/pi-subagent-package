@@ -78,6 +78,10 @@ test("the shipped agents are valid", () => {
 	const dir = fileURLToPath(new URL("../agents/", import.meta.url));
 	const { agents, errors } = discoverAgents({ packageDir: dir });
 	assert.deepEqual(errors, []);
-	assert.deepEqual([...agents.keys()].sort(), ["reviewer", "scout", "worker"]);
+	assert.deepEqual([...agents.keys()].sort(), ["browser", "reviewer", "scout", "worker"]);
 	for (const a of agents.values()) assert.equal(a.model, undefined, `${a.name} follows the caller's model by default`);
+	assert.deepEqual(agents.get("browser")?.mcp, ["browsermcp"]);
+	assert.deepEqual(agents.get("browser")?.tools, ["read"]);
+	assert.equal(agents.get("browser")?.source, "package");
+	for (const name of ["scout", "worker", "reviewer"]) assert.equal(agents.get(name)?.mcp, undefined);
 });

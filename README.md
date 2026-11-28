@@ -13,10 +13,10 @@ Pinned GitHub releases:
 
 ```powershell
 pi install git:github.com/NguyenTheMinhDuc2305/multi-account-package@v0.3.1
-pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.3.0
+pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.3.1
 ```
 
-Version 0.3.0 adds per-agent MCP opt-in. For local development:
+Version 0.3.1 bundles the `browser` agent; version 0.3.0 added per-agent MCP opt-in. For local development:
 
 ```bash
 pi -e /path/to/custom-multi-account-package -e /path/to/custom-pi-subagent-package
@@ -31,7 +31,13 @@ After pushing these changes, the GitHub sources are `git:github.com/NguyenTheMin
 
 ## MCP for individual agents
 
-Agents can now explicitly opt into configured MCP servers:
+**The `browser` agent is bundled from v0.3.1. No user `agents/` folder or manual agent file is required.** Configure the server named `browsermcp` in your Pi MCP settings and restart Pi after updating. `/agents` should show `browser (package)`.
+
+Try: `Call browser to open a new example.com tab, read its title, and close that tab.`
+
+The package does not install/configure the MCP server or approve Chrome permissions for you. If a user/project `browser.md` already exists, it overrides the bundled agent; check its `mcp:` setting.
+
+For customization, agents opt into configured MCP servers like this:
 
 ```markdown
 ---
@@ -44,7 +50,7 @@ Use BrowserMCP for browsing. Open your own new tab and close it when done.
 Never access other agents' or the user's existing tabs without permission.
 ```
 
-Save this as `<agentDir>/agents/browser.md` (normally `~/.pi/agent/agents/browser.md`). Configure `browsermcp` in that same agent directory's `mcp.json`; project MCP configuration is used only in trusted projects. Missing or disabled named servers fail the run. Other servers are not connected. No `mcp:` means no MCP.
+Optionally save this as `<agentDir>/agents/browser.md` (normally `~/.pi/agent/agents/browser.md`) to override the bundled agent. Configure `browsermcp` in that same agent directory's `mcp.json`; project MCP configuration is used only in trusted projects. Missing or disabled named servers fail the run. Other servers are not connected. No `mcp:` means no MCP.
 
 The child loads Pi's MCP, codemode and tool-search integrations explicitly. Direct tools wait up to 30 seconds at prompt startup; indirect tools wait when used. Browser pairing still needs your approval in Chrome. MCP tools and discovery helpers are added alongside the agent's built-in tool allowlist. Connections are shut down at the end of the run. Browser tabs are NOT automatically cleaned up or reserved by this package: agents must use their own tabs, and tab isolation remains the MCP server's responsibility. MCP servers have the permissions of your user account, not a filesystem sandbox.
 
@@ -67,7 +73,7 @@ You are a researcher. …
 
 | Where | Priority |
 |---|---|
-| this package's `agents/` (`scout`, `worker`, `reviewer`) | lowest |
+| this package's `agents/` (`browser`, `scout`, `worker`, `reviewer`) | lowest |
 | `~/.pi/agent/agents/*.md` | overrides the package |
 | `<project>/.pi/agents/*.md` (trusted projects only) | highest |
 
