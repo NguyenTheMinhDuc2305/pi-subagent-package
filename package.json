@@ -1,0 +1,50 @@
+{
+  "name": "pi-subagent-package",
+  "version": "0.1.0",
+  "description": "Subagents for Pi that remember: each agent keeps its own resumable session, and you choose each agent's model or account",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "subagent",
+    "agents",
+    "sessions",
+    "multi-account"
+  ],
+  "files": [
+    "extensions",
+    "src",
+    "agents",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "e2e": "node scripts/e2e.mjs"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.6.0",
+    "@earendil-works/pi-coding-agent": "1.6.0",
+    "@earendil-works/pi-tui": "1.6.0",
+    "@types/node": "^22.20.5",
+    "typebox": "^1.3.27",
+    "typescript": "^6.0.3"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/index.ts"
+    ]
+  }
+}
