@@ -1,20 +1,24 @@
-# pi-subagent-package
+# custom-pi-subagent-package
 
-Subagents for [Pi](https://pi.dev/) that **remember** and run on **the model you choose**, spread over your accounts.
+Subagents for [Pi](https://pi.dev/) that **remember** and run on **the model you choose**, keeping their account until failover is needed.
 
 - Each agent keeps **one Pi session per project** and continues it on every call, so it knows what it did before. Start it over with `/agent-reset`.
 - Each agent can use its own model: `/agent-model researcher anthropic/claude-opus-4-8:high`.
-- With [pi-multiple-account-package](https://github.com/NguyenTheMinhDuc2305/multi-account-package) installed too, an agent follows its model's **account pool**: each run takes an account nobody else is using (its previous one when free), agents running side by side get different accounts, and an agent whose account runs out moves to the next one by itself.
-- Agents run in this Pi process (Pi SDK): their tool calls stream into the subagent row, Claude Code style.
+- With [custom-multi-account-package](https://github.com/NguyenTheMinhDuc2305/multi-account-package) installed too, an agent follows its model's **account pool**: it keeps its last usable account even when shared, and moves to the next account in pool order if its account runs out. There is **no load balancing**.
+- Agents run in this Pi process (Pi SDK), not separate terminal windows: their tool calls stream into the subagent row.
 
 ## Install
 
 ```bash
-pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.2.0
-pi install git:github.com/NguyenTheMinhDuc2305/multi-account-package@v0.3.0   # optional: several accounts and pools
+pi -e /path/to/custom-multi-account-package -e /path/to/custom-pi-subagent-package
+# Or install the local checkouts:
+pi install /path/to/custom-multi-account-package
+pi install /path/to/custom-pi-subagent-package
 ```
 
-Requires Pi 1.6 (Node ≥ 22.19).
+Requires Pi 1.6 (Node ≥ 22.19). Use multi-account **0.3.1+** with subagent **0.2.1+** for the policy documented here; older tags still describe/use load balancing. The multi-account package remains optional.
+
+After pushing these changes, the GitHub sources are `git:github.com/NguyenTheMinhDuc2305/multi-account-package` and `git:github.com/NguyenTheMinhDuc2305/pi-subagent-package`. Do not load both a local and GitHub copy of the same package.
 
 ## Agents
 
@@ -65,17 +69,22 @@ The choice is saved in `~/.pi/agent/subagent-package.json` and applies from the 
 
 Which model an agent uses, strongest first: the call's `model` → `/agent-model` → the agent file's `model:` → your session's current model (and thinking level).
 
-### Accounts (with pi-multiple-account-package)
+### Accounts (with custom-multi-account-package)
 
-An agent follows a **pool, not an account**. Its model picks the pool (by default all logins of the provider, see that package's `/pool`), and each run takes an account from it:
+An agent is a separate **Pi SDK session**, not a new terminal window. Its model picks the pool (by default all logins of the provider, see `/pool`), and account routing works like the main session:
 
-1. the account it used last time, if nobody uses it now and it is not cooling down (its prompt cache is there);
-2. else the first account by priority that nobody uses: not your main session, not another agent, not another Pi window;
-3. else the least used one.
+1. On its first run, choose a ready, logged-in account by pool priority.
+2. On subsequent runs, keep its last usable account, **even when another agent, the main session or another Pi window uses it**. Do not switch merely to spread load.
+3. If the account hits a limit, billing or login error, move to the next account in pool order, with the same cooldown handling as the main session. If the previous account was removed or logged out, choose by pool priority again.
+4. After A → B, stay on B for later requests and calls, including normal Pi restarts. A recovering does not switch the agent back. Model/pool changes may require another account.
 
-So `/agent-model researcher anthropic-account-2` is saved as `anthropic/<model>`: the account is not pinned. When the agent's account runs out during a run (limit, billing, login), the request goes to a free account of the pool and the row shows `⇄ anthropic-account-2 → anthropic-account-3 (rate_limit (429))`. `/agents` shows each agent's pool; `/pool` shows which agent uses which account.
+This is **sticky failover**, not a permanent account pin: errors can still move the session to another account. Several agents may share one account. Keeping an account helps cache reuse but does not guarantee a cache hit.
 
-Without that package an agent uses its model's provider as given.
+`/agent-model researcher anthropic-account-2` still selects the model's pool and is saved as `anthropic/<model>`; it is not a command to force the session onto account 2. `/agents` shows the pool, `/pool` shows occupancy, and the live row shows automatic changes, e.g. `⇄ anthropic-account-2 → anthropic-account-3 (rate_limit (429))`.
+
+**Unresolved design — load balancing (logic not yet settled / chưa rõ logic):** how to distribute work across accounts without sacrificing session cache reuse is undecided. Free-account/least-used selection has been removed; agents are not automatically spread across accounts. Any future balancing policy needs to be specified and tested first.
+
+Use custom-multi-account-package **0.3.1 or newer** for this behavior. Without that package an agent uses its model's provider as given.
 
 ## Sessions (resume)
 
@@ -119,7 +128,7 @@ my-package/
 └── themes/
 ```
 
-Packages work together: a later package can call the `subagent` tool of this one, and use the accounts and pools of pi-multiple-account-package.
+Packages work together: a later package can call the `subagent` tool of this one, and use the accounts and pools of custom-multi-account-package.
 
 ### For subagents: what is supported
 

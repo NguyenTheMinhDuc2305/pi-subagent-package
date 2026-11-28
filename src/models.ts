@@ -2,7 +2,7 @@
  * Which model (and so which account) an agent runs on. Pure.
  *
  * A model is written `provider/model[:thinking]`. The provider can be an account registered by
- * pi-multiple-account-package (`anthropic-account-2/claude-opus-4-8`), so choosing a model for an
+ * custom-multi-account-package (`anthropic-account-2/claude-opus-4-8`), so choosing a model for an
  * agent is also choosing its account.
  *
  * Priority, strongest first:

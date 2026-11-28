@@ -1,12 +1,12 @@
-// End-to-end check: real `pi` with this package AND pi-multiple-account-package, fake accounts and a
+// End-to-end check: real `pi` with this package AND custom-multi-account-package, fake accounts and a
 // fake Anthropic upstream. Touches nothing in your real ~/.pi.
 //
 //   npm run e2e                       (or: node scripts/e2e.mjs [--keep])
 //   MULTI_ACCOUNT_PKG=<path> npm run e2e   (default: the multi-account package in a sibling folder)
 //
 // Accounts: anthropic = key A, anthropic-account-2 = key B, anthropic-account-3 = key C; together
-// they form the pool "anthropic". The parent session runs on A (and so holds it); agents take free
-// accounts from the pool. Keys in `limited` answer 429, like an account that ran out.
+// they form the pool "anthropic", explicitly ordered B, C, A. Agents keep their last account,
+// even when shared with the parent or another agent. Keys in `limited` answer 429.
 // The fake upstream tells the parent session (it offers the `subagent` tool) from an agent's session
 // (it does not). The parent obeys prompts of the form `CALL:{json}` by calling `subagent` with that
 // input; an agent answers with the key it was called with and how many messages it received, which
@@ -32,6 +32,7 @@ const A = "sk-ant-api03-fake-A";
 const B = "sk-ant-api03-fake-B";
 const C = "sk-ant-api03-fake-C";
 const limited = new Set();
+let parentAccount = "anthropic";
 if (!existsSync(join(MULTI, "extensions", "index.ts"))) {
 	console.error(`multi-account package not found (looked for ${SIBLINGS.join(", ")} next to this package; set MULTI_ACCOUNT_PKG)`);
 	process.exit(1);
@@ -108,6 +109,15 @@ writeFileSync(
 	"---\nname: researcher\ndescription: Researches a question\n---\nMARKER-RESEARCHER. You research and report.\n",
 );
 
+// Explicit priority, not occupancy, determines the first account for a new agent.
+writeFileSync(join(dir, "multiple-account.json"), JSON.stringify({
+	pools: { anthropic: { default: true, members: [
+		{ account: "anthropic-account-2", priority: 1 },
+		{ account: "anthropic-account-3", priority: 2 },
+		{ account: "anthropic", priority: 3 },
+	] } },
+}));
+
 // ---- run pi -----------------------------------------------------------------------------------
 const quote = (a) => (/[\s"&|<>^{}]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a);
 function killTree(child) {
@@ -115,7 +125,7 @@ function killTree(child) {
 	else child.kill("SIGKILL");
 }
 function pi(...args) {
-	const command = ["pi", "-e", MULTI, "-e", PKG, "--no-session", "--model", `anthropic/${MODEL}`, ...args].map(quote).join(" ");
+	const command = ["pi", "-e", MULTI, "-e", PKG, "--no-session", "--model", `${parentAccount}/${MODEL}`, ...args].map(quote).join(" ");
 	return new Promise((ok) => {
 		// stdin closed: `pi -p` would otherwise wait for piped input.
 		const child = spawn(command, { shell: true, cwd: project, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PI_CODING_AGENT_DIR: dir } });
@@ -160,10 +170,10 @@ try {
 		["shows the user's researcher", /researcher \(user\)/.test(out)],
 		["shows the packaged agents", /scout \(package\)/.test(out) && /worker \(package\)/.test(out) && /reviewer \(package\)/.test(out)],
 		["default model is the caller's", /model: {3}anthropic\/claude-opus-4-8:medium {2}\(same as your session\)/.test(out)],
-		["the model's pool is shown", /pool: {4}anthropic · anthropic, anthropic-account-2, anthropic-account-3 \(each run takes a free one\)/.test(out)],
+		["the model's pool is shown", /pool: {4}anthropic · anthropic-account-2, anthropic-account-3, anthropic \(keeps its last usable account; no load balancing\)/.test(out)],
 	]);
 
-	await scenario("2. First call: new session, a free account of the pool (the parent holds account 1)", delegate({ agent: "researcher", task: "find X" }), (out, calls) => [
+	await scenario("2. First call: new session, first account by pool priority", delegate({ agent: "researcher", task: "find X" }), (out, calls) => [
 		["agent ran on key B", child(calls, "researcher").map((c) => c.key).join() === B],
 		["agent saw only the task (new session)", child(calls, "researcher")[0]?.messages === 1],
 		["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
@@ -174,13 +184,13 @@ try {
 	await scenario("3. Choosing an account for an agent means its pool", ["-p", "/agent-model researcher anthropic-account-3"], (out, calls) => [
 		[
 			"saved as the provider's model, not pinned",
-			/researcher now uses anthropic\/claude-opus-4-8 · pool anthropic \(anthropic, anthropic-account-2, anthropic-account-3\): each run takes a free account; agents follow pools, so anthropic-account-3 is not pinned/.test(out),
+			/researcher now uses anthropic\/claude-opus-4-8 · pool anthropic \(anthropic-account-2, anthropic-account-3, anthropic\): keeps its last usable account; no load balancing; this selects the pool, not a fixed anthropic-account-3/.test(out),
 		],
 		["written to the settings", JSON.parse(readFileSync(join(dir, "subagent-package.json"), "utf8")).models?.researcher === "anthropic/claude-opus-4-8"],
 		["no model request", calls.length === 0],
 	]);
 
-	await scenario("4. Second call: same session, same account (it is free)", delegate({ agent: "researcher", task: "now find Y" }), (out, calls) => [
+	await scenario("4. Second call: same session, same account", delegate({ agent: "researcher", task: "now find Y" }), (out, calls) => [
 		["agent ran on key B again", child(calls, "researcher").map((c) => c.key).join() === B],
 		["agent saw its earlier call (3 messages)", child(calls, "researcher")[0]?.messages === 3],
 		["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
@@ -215,28 +225,39 @@ try {
 	]);
 
 	await scenario(
-		"9. Two agents in parallel spread over the free accounts",
+		"9. Two agents in parallel share the priority account (no load balancing)",
 		delegate({ tasks: [{ agent: "researcher", task: "part 1" }, { agent: "scout", task: "part 2" }] }),
 		(out, calls) => [
 			["researcher on key B, continuing (3 messages)", child(calls, "researcher")[0]?.key === B && child(calls, "researcher")[0]?.messages === 3],
-			["scout on key C (A is the parent's, B the researcher's)", child(calls, "scout").map((c) => c.key).join() === C],
+			["scout shares key B with researcher", child(calls, "scout").map((c) => c.key).join() === B],
 			["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
 			["both answers reached the parent", /Parallel: 2\/2 succeeded/.test(out)],
 		],
 	);
 
+	parentAccount = "anthropic-account-3";
 	limited.add(B);
-	await scenario("10. The agent's account runs out mid-use: it moves to a free one", delegate({ agent: "researcher", task: "part 2" }), (out, calls) => [
+	await scenario("10. B hits 429: the agent moves to C in pool order, even though the parent holds C", delegate({ agent: "researcher", task: "part 2" }), (out, calls) => [
 		["tried B, then C", child(calls, "researcher").map((c) => c.key).join() === `${B},${C}`],
 		["the answer came from C", /PARENT GOT: \[researcher by key sk-ant-api03-fake-C;/.test(out)],
 		["the footer shows the change", /\[researcher · anthropic-account-3\/claude-opus-4-8:medium · pool anthropic · switched anthropic-account-2 → anthropic-account-3 \(rate_limit \(429\)\)/.test(out)],
-		["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
+		["the parent and child share key C", child(calls, "parent").every((c) => c.key === C)],
 	]);
 
 	await scenario("11. Next call: account 2 is cooling (shared), the agent stays on account 3", delegate({ agent: "researcher", task: "part 3" }), (out, calls) => [
 		["only key C, no new try on B", child(calls, "researcher").map((c) => c.key).join() === C],
 	]);
 	limited.clear();
+	await scenario("11b. B recovers: clear its cooldown", ["-p", "/pool clear"], (out, calls) => [
+		["no model request", calls.length === 0],
+		["cooldown cleared", !JSON.stringify(JSON.parse(readFileSync(join(dir, "multiple-account-cooldowns.json"), "utf8")).entries).includes("anthropic-account-2")],
+	]);
+	await scenario("11c. Fresh Pi process: keep C despite recovered B and the parent occupying C", delegate({ agent: "researcher", task: "part 4" }), (out, calls) => [
+		["only key C, not recovered higher-priority B or idle A", child(calls, "researcher").map((c) => c.key).join() === C],
+		["the parent also uses C", child(calls, "parent").every((c) => c.key === C)],
+		["same history after restart", /continued its session/.test(out)],
+	]);
+	parentAccount = "anthropic";
 
 	await scenario("12. Back to the default model", ["-p", "/agent-model researcher reset"], (out) => [
 		["reset to the caller's model", /researcher is back to anthropic\/claude-opus-4-8:medium \(same as your session\)/.test(out)],

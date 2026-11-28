@@ -3,7 +3,7 @@
  *
  * The session is created like a normal Pi session (same settings, logins and session format), with:
  *   - the agent's session file, reopened every time → the agent remembers its earlier work
- *   - the providers the calling Pi registered (e.g. pi-multiple-account-package's accounts
+ *   - the providers the calling Pi registered (e.g. custom-multi-account-package's accounts
  *     `anthropic-account-2`), copied into the child's model runtime, so any account's model works;
  *     their requests still go through that package (its pools switch accounts when one runs out)
  *   - the account for this run, when `pickModel` chooses one from the model's pool

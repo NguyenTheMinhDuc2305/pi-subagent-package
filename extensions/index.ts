@@ -1,5 +1,5 @@
 /**
- * pi-subagent-package — subagents that remember, on the model (and account) you choose.
+ * custom-pi-subagent-package — subagents that remember, on the model (and account) you choose.
  *
  * Tool:     subagent({ agent, task, model?, fresh? })  or  subagent({ tasks: [...] })
  *           Each agent has ONE Pi session per project and continues it on every call.
@@ -10,9 +10,9 @@
  *
  * Agents run in this Pi process (Pi SDK) with the providers this Pi has registered.
  *
- * With pi-multiple-account-package, an agent follows a pool, not an account: its model's pool
- * gives it an account for each run (its previous one when free, else one nobody else uses), and
- * the package moves it to the next account when one runs out. Without that package, the model's
+ * With custom-multi-account-package, an agent follows a pool, not an account: its model's pool
+ * keeps its previous usable account across runs, even when other sessions share it, and
+ * moves it to the next account in pool order when one runs out. Without that package, the model's
  * provider is used as given.
  */
 import {
@@ -44,7 +44,7 @@ const MAX_TASKS = 8;
 const CONCURRENCY = 4;
 const PER_TASK_BYTES = 50 * 1024;
 
-/** pi.events channels of pi-multiple-account-package. */
+/** pi.events channels of custom-multi-account-package. */
 const MULTI = {
 	acquire: "multiple-account:acquire",
 	release: "multiple-account:release",
@@ -182,7 +182,7 @@ export default function subagents(pi: ExtensionAPI) {
 			"Delegate a task to a named agent that runs in its own Pi session.",
 			"Each agent keeps one session per project and continues it on every call, so it remembers its earlier work; fresh: true starts it over.",
 			"The agent does not see this conversation: put what it needs in the task.",
-			"model (optional, this call only): provider/model[:thinking]. With account pools, the model's pool gives the agent a free account.",
+			"model (optional, this call only): provider/model[:thinking]. With account pools, the agent keeps its last usable account; failover follows pool order without load balancing.",
 			`Several at once: tasks: [{agent, task, model?, fresh?}] (max ${MAX_TASKS}, ${CONCURRENCY} at a time, one task per agent).`,
 		].join(" "),
 		promptSnippet: "Delegate a task to a named agent that has its own persistent session",
@@ -373,7 +373,7 @@ export default function subagents(pi: ExtensionAPI) {
 					"",
 					`${a.name} (${a.source}) — ${a.description}`,
 					`  model:   ${formatChoice(choice)}  (${sourceLabel[choice.source]})`,
-					...(pool?.pooled ? [`  pool:    ${pool.pool} · ${pool.accounts?.join(", ") || "no account"} (each run takes a free one)`] : []),
+					...(pool?.pooled ? [`  pool:    ${pool.pool} · ${pool.accounts?.join(", ") || "no account"} (keeps its last usable account; no load balancing)`] : []),
 					`  session: ${messages > 0 ? `${messages} messages` : "not started"} · ${paths.file}`,
 				);
 			}
@@ -459,7 +459,7 @@ export default function subagents(pi: ExtensionAPI) {
 			settings.models[agent.name] = saved;
 			writeSettings(settingsPath, settings);
 			const poolNote = pool?.pooled
-				? ` · pool ${pool.pool} (${pool.accounts?.join(", ") || "no account"}): each run takes a free account${saved !== spec ? `; agents follow pools, so ${exists.provider} is not pinned` : ""}`
+				? ` · pool ${pool.pool} (${pool.accounts?.join(", ") || "no account"}): keeps its last usable account; no load balancing${saved !== spec ? `; this selects the pool, not a fixed ${exists.provider}` : ""}`
 				: "";
 			say(ctx, `${PREFIX}: ${agent.name} now uses ${saved}${poolNote}; its session continues on the next call`);
 		},

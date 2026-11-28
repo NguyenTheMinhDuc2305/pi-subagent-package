@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1]
+
+- Updated tool descriptions, commands and README for sticky account failover with custom-multi-account-package 0.3.1+: keep the last usable account even when shared, without load balancing. Account selection logic lives in the multi-account package; update both packages together.
+- README explicitly marks load balancing as unresolved design (logic not yet settled) and clarifies that each child is an SDK session, not a new terminal window.
+- E2E covers parallel agents sharing an account, failover to the next account even when the parent uses it, and retaining it across Pi restarts after the earlier account recovers.
+
+- Package renamed from `pi-subagent-package` to `custom-pi-subagent-package` (GitHub repository: `pi-subagent-package`); it works with custom-multi-account-package (formerly pi-multiple-account-package). Commands, `subagent-package.json` and the session folder are unchanged.
+
 ## [0.2.0]
 
 - With pi-multiple-account-package (0.3.0+): agents follow the account pool of their model instead of one account. Each run takes an account from the pool (its previous one when free, else one nobody uses, else the least used), so agents running side by side get different accounts; when the account runs out mid-run the request moves to a free one. The row and the answer's footer show the account, the pool and any change (`⇄ … → …`). `/agents` shows each agent's pool; `/agent-model <agent> <account>` saves the provider's model (the account is not pinned).
