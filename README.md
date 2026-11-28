@@ -13,7 +13,7 @@ Pinned GitHub releases:
 
 ```powershell
 pi install git:github.com/NguyenTheMinhDuc2305/multi-account-package@v0.3.1
-pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.3.1
+pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.3.2
 ```
 
 Version 0.3.1 bundles the `browser` agent; version 0.3.0 added per-agent MCP opt-in. For local development:

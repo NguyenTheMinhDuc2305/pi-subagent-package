@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2]
+
+- Fix MCP config loader resolution for managed installations without a local Pi SDK: fall back to the running Pi CLI package when `import.meta.resolve` cannot resolve the host-provided module.
+- Add regression tests for normal resolution, missing local SDK, paths with spaces, malformed metadata and missing CLI paths.
+- Add `node scripts/check-managed-install.mjs`: tests a packaged copy without node_modules in an isolated Pi config, without credentials or model calls.
+- Browser tab access is still instruction-based, not an enforced ownership boundary.
+
 ## [0.3.1]
 
 - Bundle the `browser` agent with `mcp: [browsermcp]`: available immediately after installation without creating a user agents folder. Requires an already configured and enabled BrowserMCP server; no MCP configuration or browser permissions are changed automatically.

@@ -1,5 +1,9 @@
 # Testing the account and subagent packages
 
+## v0.3.2 managed-install regression
+
+Run `node scripts/check-managed-install.mjs` from the checkout. It packs the current source, extracts it outside the repository without node_modules, and runs Pi with a fresh configuration and a probe extension. The probe resolves the host SDK and loads the selected MCP server configuration/factories. No model credentials, real browser connection or model call are needed. This isolates the managed-install resolution bug; it is not a full browser workflow test. Unit tests cover resolver fallback and invalid paths. Platform verified: Windows, Pi 1.6.0, Node 24.16.0.
+
 ## Update: opt-in MCP support
 
 The current local implementation supports `mcp: [browsermcp]` in agent frontmatter. See README for configuration and limitations. A live test through the production `runChild` function with Anthropic OAuth (`claude-opus-5-5`) and BrowserMCP 2.5.0 successfully opened a new example.com tab, read **Example Domain**, and closed the tab, with `tools: [read]` plus the MCP allowlist. This validates the child executor; the complete parent `subagent` tool path with MCP has not yet been live-tested.
