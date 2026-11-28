@@ -2,7 +2,7 @@
 // fake Anthropic upstream. Touches nothing in your real ~/.pi.
 //
 //   npm run e2e                       (or: node scripts/e2e.mjs [--keep])
-//   MULTI_ACCOUNT_PKG=<path> npm run e2e   (default: ../pi-multiple-account-package)
+//   MULTI_ACCOUNT_PKG=<path> npm run e2e   (default: the multi-account package in a sibling folder)
 //
 // Accounts: anthropic = key A, anthropic-account-2 = key B. The fake upstream tells the parent
 // session (it offers the `subagent` tool) from an agent's session (it does not). The parent obeys
@@ -16,13 +16,19 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const MULTI = resolve(process.env.MULTI_ACCOUNT_PKG ?? join(PKG, "..", "pi-multiple-account-package"));
+// The multi-account package in a sibling folder, whatever the folder is called locally.
+const SIBLINGS = ["custom-multi-agent-package", "multi-agent-package", "pi-multiple-account-package"];
+const MULTI = resolve(
+	process.env.MULTI_ACCOUNT_PKG ??
+		SIBLINGS.map((name) => join(PKG, "..", name)).find((p) => existsSync(join(p, "extensions", "index.ts"))) ??
+		join(PKG, "..", SIBLINGS[0]),
+);
 const KEEP = process.argv.includes("--keep");
 const MODEL = "claude-opus-4-8";
 const A = "sk-ant-api03-fake-A";
 const B = "sk-ant-api03-fake-B";
 if (!existsSync(join(MULTI, "extensions", "index.ts"))) {
-	console.error(`pi-multiple-account-package not found at ${MULTI} (set MULTI_ACCOUNT_PKG)`);
+	console.error(`multi-account package not found (looked for ${SIBLINGS.join(", ")} next to this package; set MULTI_ACCOUNT_PKG)`);
 	process.exit(1);
 }
 
