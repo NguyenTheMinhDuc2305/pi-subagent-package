@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0]
+
+- `subagents:run` pi.events channel: another extension runs an agent directly and gets a structured result (`status`, `output`, `error`, `model`, `pool`, `switches`, `sessionFile`, `priorMessages`), with live progress through `onProgress` and cancellation through `signal`. Same sessions, model/account, MCP and lock as the `subagent` tool (one shared implementation).
+- Warning at startup when a project has agents in `.pi/agents/` but is not trusted, instead of ignoring them silently.
+- e2e: a probe extension runs an agent through the channel (continued session, pool account, progress), an unknown agent fails cleanly, and the untrusted-project warning.
+
 ## [0.3.2]
 
 - Fix MCP config loader resolution for managed installations without a local Pi SDK: fall back to the running Pi CLI package when `import.meta.resolve` cannot resolve the host-provided module.

@@ -1,6 +1,6 @@
 {
   "name": "custom-pi-subagent-package",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Subagents for Pi that remember: each agent keeps its own resumable session, and you choose each agent's model or account",
   "type": "module",
   "license": "MIT",

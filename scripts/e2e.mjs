@@ -124,8 +124,24 @@ function killTree(child) {
 	if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
 	else child.kill("SIGKILL");
 }
+// A probe extension that runs an agent through the subagents:run channel, as a workflow engine would.
+const PROBE = join(dir, "probe.ts");
+writeFileSync(
+	PROBE,
+	`export default function (pi) {
+	pi.registerCommand("probe-run", { handler: async (args) => {
+		const [agent, ...task] = args.trim().split(/\\s+/);
+		const progress = [];
+		const result = await new Promise((reply) => pi.events.emit("subagents:run", { agent, task: task.join(" "), onProgress: (v) => progress.push(v.status), reply }));
+		console.log("PROBE " + JSON.stringify({ ...result, progressSeen: progress.includes("running") }));
+	} });
+}
+`,
+);
+
 function pi(...args) {
-	const command = ["pi", "-e", MULTI, "-e", PKG, "--no-session", "--model", `${parentAccount}/${MODEL}`, ...args].map(quote).join(" ");
+	const probe = args[0] === "+probe" ? (args.shift(), ["-e", PROBE]) : [];
+	const command = ["pi", "-e", MULTI, "-e", PKG, ...probe, "--no-session", "--model", `${parentAccount}/${MODEL}`, ...args].map(quote).join(" ");
 	return new Promise((ok) => {
 		// stdin closed: `pi -p` would otherwise wait for piped input.
 		const child = spawn(command, { shell: true, cwd: project, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PI_CODING_AGENT_DIR: dir } });
@@ -269,6 +285,35 @@ try {
 	await scenario("14. Unknown agent", delegate({ agent: "ghost", task: "x" }), (out, calls) => [
 		["the parent is told which agents exist", /PARENT GOT: Unknown agent: ghost\. Agents: .*researcher/.test(out)],
 		["no agent request", calls.every((c) => c.agent === "parent")],
+	]);
+
+	const probeResult = (out) => {
+		const line = out.split("\n").find((l) => l.startsWith("PROBE "));
+		return line ? JSON.parse(line.slice(6)) : {};
+	};
+	await scenario("15. Another extension runs an agent through subagents:run", ["+probe", "-p", "/probe-run researcher find W"], (out, calls) => {
+		const r = probeResult(out);
+		return [
+			["structured result: done, with the agent's answer", r.status === "done" && /\[researcher by key sk-ant-api03-fake-[ABC]; saw \d+ messages\]/.test(r.output ?? "")],
+			["same session as the tool (continued)", r.priorMessages > 0 && /researcher\.jsonl$/.test(r.sessionFile ?? "")],
+			["account from the pool reported", r.pool === "anthropic" && /^anthropic(-account-\d)?\/claude-opus-4-8$/.test(r.model ?? "")],
+			["progress reported while running", r.progressSeen === true],
+			["no parent model request", calls.every((c) => c.agent === "researcher")],
+		];
+	});
+	await scenario("16. subagents:run with an unknown agent fails cleanly", ["+probe", "-p", "/probe-run ghost x"], (out, calls) => [
+		["failed with the agent list", probeResult(out).status === "failed" && /unknown agent: ghost\. Agents: .*researcher/.test(probeResult(out).error ?? "")],
+		["no model request", calls.length === 0],
+	]);
+
+	mkdirSync(join(project, ".pi", "agents"), { recursive: true });
+	writeFileSync(join(project, ".pi", "agents", "local.md"), "---\nname: local\ndescription: A project agent\n---\nDo things.\n");
+	// .pi/agents alone does not make Pi ask for trust; a prompt does, and pi -p without --approve declines it.
+	mkdirSync(join(project, ".pi", "prompts"), { recursive: true });
+	writeFileSync(join(project, ".pi", "prompts", "x.md"), "---\ndescription: x\n---\nx\n");
+	await scenario("17. Project agents in an untrusted project are reported, not silently ignored", ["-p", "/agents"], (out) => [
+		["warning names the folder and /trust", /this project is not trusted, so its 1 agent\(s\) in .*agents are ignored; run \/trust, then \/reload/.test(out)],
+		["the agent is not listed", !/local \(project\)/.test(out)],
 	]);
 } finally {
 	server.close();

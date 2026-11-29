@@ -13,7 +13,7 @@ Pinned GitHub releases:
 
 ```powershell
 pi install git:github.com/NguyenTheMinhDuc2305/multi-account-package@v0.3.1
-pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.3.2
+pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.4.0
 ```
 
 Version 0.3.1 bundles the `browser` agent; version 0.3.0 added per-agent MCP opt-in. For local development:
@@ -164,7 +164,22 @@ my-package/
 └── themes/
 ```
 
-Packages work together: a later package can call the `subagent` tool of this one, and use the accounts and pools of custom-multi-account-package.
+Packages work together: a later package can call the `subagent` tool of this one, run agents directly through the `subagents:run` channel (below), and use the accounts and pools of custom-multi-account-package.
+
+### Running agents from another extension: `subagents:run`
+
+A workflow engine (e.g. [custom-competition-package](https://github.com/NguyenTheMinhDuc2305/competition-package)) runs an agent directly, without asking the main model to call the tool:
+
+```ts
+const result = await new Promise((reply) =>
+	pi.events.emit("subagents:run", { agent: "planner", task: "…", signal, onProgress: (view) => {}, reply }),
+);
+// { status: "done" | "failed" | "aborted", output, error?, agent, model?, pool?, switches, sessionFile?, priorMessages }
+```
+
+The run is the same as a tool call: the agent's persistent session, its model and account (pools), its MCP servers, and the session lock (an agent already running elsewhere fails with the lock error; the caller decides whether to retry). `model` and `fresh` work as in the tool. Unknown agents fail with the list of agents.
+
+When a project has agents in `.pi/agents/` but is not trusted, Pi now warns at startup that they are ignored (`/trust`, then `/reload`) instead of skipping them silently.
 
 ### For subagents: what is supported
 
@@ -173,7 +188,7 @@ Each agent runs in its own Pi session, created **isolated** (no extensions, no s
 | You want | Today | Notes |
 |---|---|---|
 | Add an agent (`.md`: instructions, model, tools) | ✅ | In `~/.pi/agent/agents/` or `<project>/.pi/agents/` |
-| Another package ships its own agents | ❌ | Only this package's `agents/` and the two folders above are read |
+| Another package ships its own agents | ✅ via `/init` | e.g. custom-competition-package copies its agents into `<project>/.pi/agents/` |
 | An agent uses **skills** | ❌ | Agent sessions are created with `noSkills: true` |
 | An agent uses **MCP tools** | ✅ | Explicit `mcp: [server-name]` allowlist |
 | An agent uses other extension tools | ❌ | General extension loading is still disabled |

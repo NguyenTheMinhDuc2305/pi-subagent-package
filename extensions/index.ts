@@ -28,7 +28,8 @@ import { Text } from "@earendil-works/pi-tui";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { type AgentDefinition, discoverAgents } from "../src/agents.ts";
+import { existsSync } from "node:fs";
+import { type AgentDefinition, discoverAgents, loadAgentsFromDir } from "../src/agents.ts";
 import { runChild } from "../src/child.ts";
 import { chooseModel, expandModelArgument, formatChoice, type ModelChoice, splitThinking } from "../src/models.ts";
 import { applyEvent, newRun, type RunView } from "../src/progress.ts";
@@ -43,6 +44,8 @@ const PACKAGE_AGENTS_DIR = fileURLToPath(new URL("../agents/", import.meta.url))
 const MAX_TASKS = 8;
 const CONCURRENCY = 4;
 const PER_TASK_BYTES = 50 * 1024;
+/** pi.events channel other extensions use to run an agent (see the handler). */
+export const SUBAGENTS_RUN = "subagents:run";
 
 /** pi.events channels of custom-multi-account-package. */
 const MULTI = {
@@ -115,6 +118,8 @@ export default function subagents(pi: ExtensionAPI) {
 	/** Last discovered agent names, for completions (which get no context). */
 	let knownAgents: string[] = [];
 	let knownModels: string[] = [];
+	/** The latest session context, for runs requested by other extensions through pi.events. */
+	let lastCtx: ExtensionContext | undefined;
 
 	const discover = (ctx: ExtensionContext) => {
 		const result = discoverAgents({
@@ -168,6 +173,87 @@ export default function subagents(pi: ExtensionAPI) {
 	const snapshot = (runs: RunView[]): RunView[] => runs.map((r) => ({ ...r, items: [...r.items], switches: [...r.switches], usage: { ...r.usage } }));
 	const isFailed = (r: RunView) => r.status === "failed" || r.status === "aborted";
 
+	/**
+	 * Run one task in one agent's session: model and account choice, session lock, live view.
+	 * Used by the subagent tool and by the subagents:run channel (other extensions).
+	 */
+	const runAgent = async (
+		ctx: ExtensionContext,
+		agent: AgentDefinition,
+		item: { task: string; model?: string; fresh?: boolean },
+		view: RunView,
+		emit: () => void,
+		signal: AbortSignal | undefined,
+	): Promise<void> => {
+		const choice = modelFor(agent, ctx, item.model);
+		view.modelSource = choice.source;
+		const paths = sessionPaths(agentDir, ctx.cwd, agent.name);
+		view.sessionFile = paths.file;
+		if (!choice.ref) {
+			view.status = "failed";
+			view.error = "no model: choose one with /model, or for this agent with /agent-model";
+			emit();
+			return;
+		}
+		view.model = choice.ref;
+		view.thinking = choice.thinking;
+		let release: (() => void) | undefined;
+		let leased: string | undefined;
+		/** An account from the model's pool for this run (multi-account package), else the model as given. */
+		const pickModel = (sessionId: string): string | undefined => {
+			const got = askMulti(MULTI.acquire, { model: choice.ref, sessionId, owner: paths.file, label: `agent ${agent.name}` });
+			if (!got?.pooled) return undefined;
+			if (got.error) throw new Error(got.error);
+			leased = sessionId;
+			live.set(sessionId, { view, emit });
+			view.pool = got.pool;
+			if (got.model) view.model = got.model;
+			return got.model;
+		};
+		try {
+			release = acquireLock(paths, agent.name);
+			if (item.fresh) archiveSession(paths, agent.name);
+			view.status = "running";
+			view.priorMessages = countMessages(paths.file);
+			emit();
+			const result = await runChild({
+				cwd: ctx.cwd,
+				agentDir,
+				agent,
+				task: item.task,
+				modelRef: choice.ref,
+				thinking: choice.thinking,
+				sessionFile: paths.file,
+				parentProviders: ctx.modelRegistry,
+				projectTrusted: ctx.isProjectTrusted(),
+				signal,
+				pickModel,
+				onStart: (info) => {
+					view.model = info.model;
+					view.thinking = info.thinking;
+					view.priorMessages = info.priorMessages;
+					emit();
+				},
+				onEvent: (event) => {
+					if (applyEvent(view, event)) emit();
+				},
+			});
+			view.status = result.status;
+			view.output = result.output;
+			if (result.error) view.error = result.error;
+		} catch (error) {
+			view.status = signal?.aborted ? "aborted" : "failed";
+			view.error = error instanceof Error ? error.message : String(error);
+		} finally {
+			if (leased) {
+				live.delete(leased);
+				pi.events.emit(MULTI.release, { sessionId: leased });
+			}
+			release?.();
+			emit();
+		}
+	};
+
 	// ---- tool -----------------------------------------------------------------------------------
 
 	pi.on("tool_result", (event) => {
@@ -189,6 +275,7 @@ export default function subagents(pi: ExtensionAPI) {
 		parameters: Params,
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			lastCtx = ctx;
 			const { agents } = discover(ctx);
 			const list = [...agents.values()].map((a) => `${a.name} (${a.description})`).join("; ") || "none";
 			const fail = (text: string) => ({
@@ -219,77 +306,7 @@ export default function subagents(pi: ExtensionAPI) {
 					details: { mode, runs: snapshot(runs), isError: false },
 				});
 
-			await mapLimited(items, CONCURRENCY, async (item, index) => {
-				const view = runs[index]!;
-				const agent = agents.get(item.agent)!;
-				const choice = modelFor(agent, ctx, item.model);
-				view.modelSource = choice.source;
-				const paths = sessionPaths(agentDir, ctx.cwd, agent.name);
-				view.sessionFile = paths.file;
-				if (!choice.ref) {
-					view.status = "failed";
-					view.error = "no model: choose one with /model, or for this agent with /agent-model";
-					emit();
-					return;
-				}
-				view.model = choice.ref;
-				view.thinking = choice.thinking;
-				let release: (() => void) | undefined;
-				let leased: string | undefined;
-				/** An account from the model's pool for this run (multi-account package), else the model as given. */
-				const pickModel = (sessionId: string): string | undefined => {
-					const got = askMulti(MULTI.acquire, { model: choice.ref, sessionId, owner: paths.file, label: `agent ${agent.name}` });
-					if (!got?.pooled) return undefined;
-					if (got.error) throw new Error(got.error);
-					leased = sessionId;
-					live.set(sessionId, { view, emit });
-					view.pool = got.pool;
-					if (got.model) view.model = got.model;
-					return got.model;
-				};
-				try {
-					release = acquireLock(paths, agent.name);
-					if (item.fresh) archiveSession(paths, agent.name);
-					view.status = "running";
-					view.priorMessages = countMessages(paths.file);
-					emit();
-					const result = await runChild({
-						cwd: ctx.cwd,
-						agentDir,
-						agent,
-						task: item.task,
-						modelRef: choice.ref,
-						thinking: choice.thinking,
-						sessionFile: paths.file,
-						parentProviders: ctx.modelRegistry,
-						projectTrusted: ctx.isProjectTrusted(),
-						signal,
-						pickModel,
-						onStart: (info) => {
-							view.model = info.model;
-							view.thinking = info.thinking;
-							view.priorMessages = info.priorMessages;
-							emit();
-						},
-						onEvent: (event) => {
-							if (applyEvent(view, event)) emit();
-						},
-					});
-					view.status = result.status;
-					view.output = result.output;
-					if (result.error) view.error = result.error;
-				} catch (error) {
-					view.status = signal?.aborted ? "aborted" : "failed";
-					view.error = error instanceof Error ? error.message : String(error);
-				} finally {
-					if (leased) {
-						live.delete(leased);
-						pi.events.emit(MULTI.release, { sessionId: leased });
-					}
-					release?.();
-					emit();
-				}
-			});
+			await mapLimited(items, CONCURRENCY, (item, index) => runAgent(ctx, agents.get(item.agent)!, item, runs[index]!, emit, signal));
 
 			const footer = (r: RunView) =>
 				`[${r.agent} · ${r.model ?? "?"}${r.thinking && r.thinking !== "off" ? `:${r.thinking}` : ""}${r.pool ? ` · pool ${r.pool}` : ""}${r.switches.length > 0 ? ` · switched ${r.switches.join(", ")}` : ""} · ${r.priorMessages > 0 ? `continued its session (${r.priorMessages} earlier messages)` : "new session"} · ${r.sessionFile}]`;
@@ -339,11 +356,79 @@ export default function subagents(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", (_event, ctx) => {
+		lastCtx = ctx;
 		const { errors } = discover(ctx);
 		knownModels = ctx.modelRegistry.getAvailable().map((m) => `${m.provider}/${m.id}`);
 		const settingsError = readSettings(settingsPath).error;
 		const problems = [...errors, ...(settingsError ? [settingsError] : [])];
+		const projectAgents = join(ctx.cwd, CONFIG_DIR_NAME, "agents");
+		if (!ctx.isProjectTrusted() && existsSync(projectAgents)) {
+			const count = loadAgentsFromDir(projectAgents, "project").agents.length;
+			if (count > 0) problems.push(`this project is not trusted, so its ${count} agent(s) in ${projectAgents} are ignored; run /trust, then /reload`);
+		}
 		if (problems.length > 0) say(ctx, `${PREFIX}: ${problems.join("; ")}`, "warning");
+	});
+
+	// ---- channel for other extensions ---------------------------------------------------------------
+
+	/**
+	 * subagents:run — run one agent from another extension (e.g. a workflow engine), with the same
+	 * sessions, model/account choice, MCP and lock as the tool:
+	 *   pi.events.emit("subagents:run", { agent, task, model?, fresh?, signal?, onProgress?, reply })
+	 * `reply` is called once with { status: "done" | "failed" | "aborted", output, error?, agent, model?,
+	 * pool?, switches, sessionFile?, priorMessages }. An agent already running elsewhere fails with
+	 * its lock error; the caller decides whether to retry.
+	 */
+	pi.events.on(SUBAGENTS_RUN, async (data) => {
+		const req = data as {
+			agent?: unknown;
+			task?: unknown;
+			model?: unknown;
+			fresh?: unknown;
+			signal?: AbortSignal;
+			onProgress?: (view: RunView) => void;
+			reply?: (result: unknown) => void;
+		};
+		if (typeof req?.reply !== "function") return;
+		const reply = req.reply;
+		const failed = (error: string) => reply({ status: "failed", output: "", error, agent: String(req.agent ?? ""), switches: [], priorMessages: 0 });
+		const ctx = lastCtx;
+		if (!ctx) return failed("no Pi session is active yet");
+		if (typeof req.agent !== "string" || typeof req.task !== "string" || !req.task.trim()) return failed("give an agent and a task");
+		const agent = discover(ctx).agents.get(req.agent);
+		if (!agent) return failed(`unknown agent: ${req.agent}. Agents: ${knownAgents.join(", ") || "none"}`);
+		const view = newRun(agent.name, req.task);
+		const emit = () => {
+			try {
+				req.onProgress?.({ ...view, items: [...view.items], switches: [...view.switches], usage: { ...view.usage } });
+			} catch {
+				// a broken progress listener must not stop the run
+			}
+		};
+		try {
+			await runAgent(
+				ctx,
+				agent,
+				{ task: req.task, model: typeof req.model === "string" ? req.model : undefined, fresh: req.fresh === true },
+				view,
+				emit,
+				req.signal,
+			);
+		} catch (error) {
+			view.status = "failed";
+			view.error = error instanceof Error ? error.message : String(error);
+		}
+		reply({
+			status: view.status === "done" ? "done" : view.status === "aborted" ? "aborted" : "failed",
+			output: view.output,
+			...(view.error ? { error: view.error } : {}),
+			agent: agent.name,
+			...(view.model ? { model: view.model } : {}),
+			...(view.pool ? { pool: view.pool } : {}),
+			switches: [...view.switches],
+			...(view.sessionFile ? { sessionFile: view.sessionFile } : {}),
+			priorMessages: view.priorMessages,
+		});
 	});
 
 	// ---- commands -------------------------------------------------------------------------------
