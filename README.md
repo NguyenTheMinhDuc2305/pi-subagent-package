@@ -38,7 +38,7 @@ pi install git:github.com/NguyenTheMinhDuc2305/multi-account-package     # optio
 pi update --extensions
 
 # Optional: pin a released version instead
-pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.4.0
+pi install git:github.com/NguyenTheMinhDuc2305/pi-subagent-package@v0.4.1
 
 # Check what is installed
 pi list
@@ -180,7 +180,7 @@ For each run the package creates a Pi session with the SDK (`createAgentSession`
 - a model runtime holding the providers your Pi registered (so `anthropic-account-2` and other extension providers resolve; their requests still go through the multi-account pools),
 - the chosen model and thinking level,
 - the agent's session file (`SessionManager.open`), so its earlier calls are in its context,
-- the agent's instructions appended to Pi's system prompt, its tool allowlist, its MCP servers, and no other extensions or skills.
+- the agent's instructions appended to Pi's system prompt, its tool allowlist, its MCP servers, and no other extensions or skills. When custom-multi-account-package is loaded, pool-backed search tools are handed to the child for its model's provider: Claude → `anthropic_web_search` (API key), Codex → `codex_web_search` (ChatGPT OAuth). An explicit `tools:` list must include the appropriate tool to allow search; if omitted, the provider's search tool is added to the default tool set. No other parent extension tools are inherited.
 
 ## Troubleshooting
 
@@ -204,7 +204,7 @@ For each run the package creates a Pi session with the SDK (`createAgentSession`
 - The live row and the `/agent-model` menu need the TUI; the automated tests cover the commands, the tool and the channel.
 - The MCP integration reads Pi's MCP configuration through an internal module of the SDK; it is checked on Pi 1.6.0 and 1.7.0 and should be re-checked after Pi updates (`node scripts/check-managed-install.mjs`).
 
-Planned: `skills:` and `extensions:` in agent files, to give an agent specific skills or extension tools.
+Planned: `skills:` and `extensions:` in agent files, to give an agent other extension tools (pool-backed web search already works).
 
 ## Testing
 

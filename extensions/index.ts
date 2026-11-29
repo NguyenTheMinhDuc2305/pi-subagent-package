@@ -52,6 +52,7 @@ const MULTI = {
 	acquire: "multiple-account:acquire",
 	release: "multiple-account:release",
 	poolOf: "multiple-account:pool-of",
+	searchTools: "multiple-account:search-tools",
 	switched: "multiple-account:switched",
 } as const;
 
@@ -225,6 +226,13 @@ export default function subagents(pi: ExtensionAPI) {
 				thinking: choice.thinking,
 				sessionFile: paths.file,
 				parentProviders: ctx.modelRegistry,
+				// The child has no ambient extensions; ask the account package for its pool-backed
+				// search definitions. Their account selection and cooldowns remain shared with Pi.
+				searchTools: (provider) => {
+					let tools: import("@earendil-works/pi-coding-agent").ToolDefinition[] = [];
+					pi.events.emit(MULTI.searchTools, { provider, reply: (found: typeof tools) => { tools = found; } });
+					return tools;
+				},
 				projectTrusted: ctx.isProjectTrusted(),
 				signal,
 				pickModel,

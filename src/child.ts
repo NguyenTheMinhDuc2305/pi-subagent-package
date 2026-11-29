@@ -18,6 +18,7 @@ import {
 	resolveCliModel,
 	SessionManager,
 	SettingsManager,
+	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentDefinition } from "./agents.ts";
 import type { ThinkingLevel } from "./models.ts";
@@ -41,6 +42,8 @@ export interface ChildRun {
 	thinking?: ThinkingLevel;
 	sessionFile: string;
 	parentProviders: ParentProviders;
+	/** Pool-backed search tools made available by the parent extension for the resolved provider. */
+	searchTools?: (provider: string) => ToolDefinition[];
 	projectTrusted?: boolean;
 	signal?: AbortSignal;
 	/** Every session event, for the live display. */
@@ -101,6 +104,9 @@ export async function runChild(run: ChildRun): Promise<ChildResult> {
 		throw new Error(`${model.provider} is not logged in (model ${modelName}); log in with /login or choose another model with /agent-model`);
 	}
 	const thinking = (run.thinking ?? resolved.thinkingLevel) as ThinkingLevel | undefined;
+	// An explicit agent tools: list is an allowlist. Never grant network search behind its back.
+	const searchTools = (run.searchTools?.(model.provider) ?? []).filter((tool) =>
+		!run.agent.tools || run.agent.tools.includes(tool.name));
 
 	const settingsManager = SettingsManager.create(run.cwd, run.agentDir, { projectTrusted: run.projectTrusted });
 	const resourceLoader = new DefaultResourceLoader({
@@ -132,9 +138,10 @@ export async function runChild(run: ChildRun): Promise<ChildResult> {
 		modelRuntime: runtime,
 		model,
 		...(thinking ? { thinkingLevel: thinking } : {}),
-		...(run.agent.tools ? { tools: run.agent.mcp?.length
-			? [...run.agent.tools, "codemode", "tool_search", ...run.agent.mcp.map(name => `mcp__${name.replace(/-/g, "_")}__*`)]
-			: run.agent.tools } : {}),
+		...(run.agent.tools ? { tools: [...run.agent.tools, ...searchTools.map((tool) => tool.name), ...(run.agent.mcp?.length
+			? ["codemode", "tool_search", ...run.agent.mcp.map(name => `mcp__${name.replace(/-/g, "_")}__*`)]
+			: [])] } : searchTools.length ? { tools: searchTools.map((tool) => `+${tool.name}`) } : {}),
+		customTools: searchTools,
 		resourceLoader,
 		sessionManager,
 		settingsManager,

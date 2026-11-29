@@ -46,6 +46,14 @@ const server = http.createServer((req, res) => {
 	req.on("data", (c) => (raw += c));
 	req.on("end", () => {
 		const body = JSON.parse(raw || "{}");
+		if (!body.stream && body.tools?.some((t) => String(t.type).startsWith("web_search"))) {
+			seen.push({ agent: "search", key: req.headers["x-api-key"], messages: 0 });
+			res.writeHead(200, { "content-type": "application/json" });
+			return res.end(JSON.stringify({ content: [
+				{ type: "server_tool_use", name: "web_search", input: { query: "example" } },
+				{ type: "text", text: "Fake search answer", citations: [{ type: "web_search_result_location", url: "https://example.com", title: "Example" }] },
+			], usage: { server_tool_use: { web_search_requests: 1 } } }));
+		}
 		const key = req.headers["x-api-key"] ?? String(req.headers.authorization ?? "").replace(/^Bearer /, "");
 		const tools = (body.tools ?? []).map((t) => t.name);
 		const system = textOf(body.system);
@@ -53,7 +61,7 @@ const server = http.createServer((req, res) => {
 		const last = messages.at(-1);
 		const parent = tools.includes("subagent");
 		const agent = parent ? "parent" : system.includes("MARKER-RESEARCHER") ? "researcher" : system.includes("You are a scout") ? "scout" : "other";
-		seen.push({ key, agent, messages: messages.length });
+		seen.push({ key, agent, messages: messages.length, tools });
 		if (limited.has(key)) {
 			res.writeHead(429, { "content-type": "application/json", "retry-after": "120" });
 			return res.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "rate limit" } }));
@@ -73,7 +81,18 @@ const server = http.createServer((req, res) => {
 			send("content_block_stop", { type: "content_block_stop", index: 0 });
 			finish("end_turn");
 		};
-		if (!parent) return say(`[${agent} by key ${key}; saw ${messages.length} messages]`);
+		if (!parent) {
+			const search = /SEARCH:(.+)/.exec(textOf(last?.content))?.[1];
+			if (search && tools.includes("anthropic_web_search")) {
+				send("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: `toolu_${seen.length}`, name: "anthropic_web_search", input: {} } });
+				send("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify({ query: search }) } });
+				send("content_block_stop", { type: "content_block_stop", index: 0 });
+				return finish("tool_use");
+			}
+			const toolResult = Array.isArray(last?.content) ? last.content.find((b) => b.type === "tool_result") : undefined;
+			if (toolResult) return say(`CHILD SEARCH GOT: ${textOf([toolResult]).replace(/\s+/g, " ")}`);
+			return say(`[${agent} by key ${key}; saw ${messages.length} messages]`);
+		}
 		const toolResult = Array.isArray(last?.content) ? last.content.find((b) => b.type === "tool_result") : undefined;
 		if (toolResult) return say(`PARENT GOT: ${textOf([toolResult]).replace(/\s+/g, " ")}`);
 		const call = /CALL:(\{.*\})/s.exec(textOf(last?.content))?.[1];
@@ -192,6 +211,7 @@ try {
 	await scenario("2. First call: new session, first account by pool priority", delegate({ agent: "researcher", task: "find X" }), (out, calls) => [
 		["agent ran on key B", child(calls, "researcher").map((c) => c.key).join() === B],
 		["agent saw only the task (new session)", child(calls, "researcher")[0]?.messages === 1],
+		["child receives Anthropic search from the account package, not Codex search", child(calls, "researcher")[0]?.tools.includes("anthropic_web_search") && !child(calls, "researcher")[0]?.tools.includes("codex_web_search")],
 		["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
 		["the parent received the agent's answer", /PARENT GOT: \[researcher by key sk-ant-api03-fake-B; saw 1 messages\]/.test(out)],
 		["the footer names the account and the pool", /\[researcher · anthropic-account-2\/claude-opus-4-8:medium · pool anthropic · new session/.test(out)],
@@ -246,6 +266,7 @@ try {
 		(out, calls) => [
 			["researcher on key B, continuing (3 messages)", child(calls, "researcher")[0]?.key === B && child(calls, "researcher")[0]?.messages === 3],
 			["scout shares key B with researcher", child(calls, "scout").map((c) => c.key).join() === B],
+		["scout's explicit tool allowlist does not gain web search", !child(calls, "scout")[0]?.tools.includes("anthropic_web_search")],
 			["the parent stayed on key A", child(calls, "parent").every((c) => c.key === A)],
 			["both answers reached the parent", /Parallel: 2\/2 succeeded/.test(out)],
 		],
@@ -314,6 +335,10 @@ try {
 	await scenario("17. Project agents in an untrusted project are reported, not silently ignored", ["-p", "/agents"], (out) => [
 		["warning names the folder and /trust", /this project is not trusted, so its 1 agent\(s\) in .*agents are ignored; run \/trust, then \/reload/.test(out)],
 		["the agent is not listed", !/local \(project\)/.test(out)],
+	]);
+	await scenario("18. A child runs its inherited pool-backed search tool, without parent extensions", ["+probe", "-p", "/probe-run researcher SEARCH:example"], (out, calls) => [
+		["child tool searched with a key from its pool", calls.some((c) => c.agent === "search" && [A, B, C].includes(c.key))],
+		["child received the cited result", /CHILD SEARCH GOT:.*Fake search answer.*example\.com/.test(probeResult(out).output ?? "")],
 	]);
 } finally {
 	server.close();
