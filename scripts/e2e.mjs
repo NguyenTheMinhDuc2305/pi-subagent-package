@@ -296,6 +296,20 @@ try {
 	]);
 	parentAccount = "anthropic";
 
+	await scenario("11d. /pool reset: agents that moved to another account start from the pool's first account again", ["-p", "/pool reset anthropic"], (out, calls) => [
+		["B is first again", /pool "anthropic" reset: anthropic-account-2 is used first again/.test(out)],
+		["the researcher (on C) is named; the scout (on B already) is not", /back to it on their next run: researcher \(project-[0-9a-f]+\)\n/.test(`${out}\n`)],
+		["no model request", calls.length === 0],
+	]);
+	await scenario("11e. Next call: the researcher is back on B, with the same session", delegate({ agent: "researcher", task: "part 5" }), (out, calls) => [
+		["only key B", child(calls, "researcher").map((c) => c.key).join() === B],
+		["same history", /continued its session/.test(out)],
+		["the footer names account 2", /\[researcher · anthropic-account-2\/claude-opus-4-8/.test(out)],
+	]);
+	await scenario("11f. And it stays on B afterwards", delegate({ agent: "researcher", task: "part 6" }), (_out, calls) => [
+		["only key B", child(calls, "researcher").map((c) => c.key).join() === B],
+	]);
+
 	await scenario("12. Back to the default model", ["-p", "/agent-model researcher reset"], (out) => [
 		["reset to the caller's model", /researcher is back to anthropic\/claude-opus-4-8:medium \(same as your session\)/.test(out)],
 	]);

@@ -132,7 +132,7 @@ The agent's model picks a pool (by default all logins of the provider; see `/poo
 1. First run: the first ready, logged-in account by pool priority.
 2. Later runs: its last usable account, **even if the main session, another agent or another Pi window uses it** (better prompt-cache reuse).
 3. Limit, billing or login error: the next account in pool order, with shared cooldowns. If its account was removed or logged out: pool priority again.
-4. After A → B it stays on B, also after Pi restarts; A recovering does not switch it back.
+4. After A → B it stays on B, also after Pi restarts; A recovering does not switch it back. To put the agents of a pool back on its first account (A works again): `/pool reset <pool>` (custom-multi-account-package 0.3.3 or later).
 
 Several agents may share one account. `/agent-model researcher anthropic-account-2` selects the pool, it does not pin account 2. The live row shows automatic changes, e.g. `⇄ anthropic-account-2 → anthropic-account-3 (rate_limit (429))`. Load balancing between accounts is intentionally not implemented (its policy is undecided). Without the multi-account package, an agent uses its model's provider as given.
 
