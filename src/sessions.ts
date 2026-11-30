@@ -69,6 +69,14 @@ export function countMessages(file: string): number {
 	return n;
 }
 
+/**
+ * Lock files held by runs of this process. Kept on globalThis so it is shared by every copy of this
+ * module: /reload loads the extension again, and a lock taken before the reload must still count.
+ * A lock of this process that is not in the set was left behind by a run that ended without
+ * releasing it, and is taken over.
+ */
+const HELD: Set<string> = ((globalThis as Record<symbol, unknown>)[Symbol.for("pi-subagent-package.heldLocks")] ??= new Set<string>()) as Set<string>;
+
 function isAlive(pid: number): boolean {
 	if (pid === process.pid) return true;
 	try {
@@ -81,7 +89,8 @@ function isAlive(pid: number): boolean {
 
 /**
  * Take the agent's lock: one run per session at a time, across Pi processes too. A lock left by a
- * process that has died is taken over. Returns a release function; throws when the agent is busy.
+ * process that has died, or by a run of this process that has ended, is taken over. Returns a
+ * release function; throws when the agent is busy.
  */
 export function acquireLock(paths: SessionPaths, agent: string): () => void {
 	mkdirSync(paths.dir, { recursive: true });
@@ -91,7 +100,10 @@ export function acquireLock(paths: SessionPaths, agent: string): () => void {
 			const fd = openSync(paths.lockFile, "wx");
 			writeSync(fd, body);
 			closeSync(fd);
+			const key = resolve(paths.lockFile);
+			HELD.add(key);
 			return () => {
+				HELD.delete(key);
 				try {
 					unlinkSync(paths.lockFile);
 				} catch {
@@ -106,7 +118,8 @@ export function acquireLock(paths: SessionPaths, agent: string): () => void {
 			} catch {
 				// unreadable lock: treat as stale
 			}
-			if (typeof holder.pid === "number" && isAlive(holder.pid)) {
+			const mineButEnded = holder.pid === process.pid && !HELD.has(resolve(paths.lockFile));
+			if (typeof holder.pid === "number" && isAlive(holder.pid) && !mineButEnded) {
 				throw new Error(`agent "${agent}" is already running (process ${holder.pid}); wait for it to finish`);
 			}
 			try {

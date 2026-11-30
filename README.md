@@ -190,7 +190,7 @@ For each run the package creates a Pi session with the SDK (`createAgentSession`
 | `Unknown agent: …` | Wrong name, or the agent is in another project's `.pi/agents/` |
 | An agent says it has no browser / MCP tools | Its file has no `mcp: [browsermcp]`, or the server is named differently in `mcp.json` (`pi mcp list`), or Chrome is closed / the extension not allowed |
 | `MCP server "…" is not configured` | Add it with `pi mcp add …`, or fix the name in the agent file |
-| `… is already running` (lock) | That agent runs in another call or Pi window; wait. A lock from a closed Pi is taken over automatically |
+| `… is already running` (lock) | That agent runs in another call or Pi window; wait. A lock from a closed Pi, or from a run of this Pi that has ended, is taken over automatically. Before 0.4.2 a `/reload` during a run could leave the lock held until Pi was closed: close that Pi window and open it again |
 | The agent forgot earlier work | It was reset (`/agent-reset` or `fresh: true`), or it runs in another project (sessions are per project) |
 | `… is not logged in` | Log in with `/login`, or choose another model with `/agent-model` |
 | In Git Bash, `pi -p "/agents"` behaves strangely | Git Bash rewrites arguments starting with `/`. Use PowerShell, or type `//agents` |
@@ -199,7 +199,7 @@ For each run the package creates a Pi session with the SDK (`createAgentSession`
 
 - Agents load no skills and no extensions other than the MCP servers they list.
 - An agent cannot launch other agents, and cannot ask the caller questions.
-- Agents run in this Pi process: closing Pi stops them (their session is kept and continues on the next call).
+- Agents run in this Pi process: closing or reloading Pi (`/reload`) stops them (their session is kept and continues on the next call).
 - Browser tab isolation between agents is instruction-based.
 - The live row and the `/agent-model` menu need the TUI; the automated tests cover the commands, the tool and the channel.
 - The MCP integration reads Pi's MCP configuration through an internal module of the SDK; it is checked on Pi 1.6.0 and 1.7.0 and should be re-checked after Pi updates (`node scripts/check-managed-install.mjs`).

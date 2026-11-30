@@ -157,6 +157,13 @@ export default function subagents(pi: ExtensionAPI) {
 
 	/** Runs in progress by agent session id, to show account changes the multi-account package reports. */
 	const live = new Map<string, { view: RunView; emit: () => void }>();
+	/** Stop signals of the runs this extension started (aborted on reload or exit). */
+	const running = new Set<AbortController>();
+	// Reload or exit: stop our agents. Their sessions keep what they did and continue on the next
+	// call; an agent left running would keep its session locked and outlive this extension's `pi`.
+	pi.on("session_shutdown", () => {
+		for (const stop of running) stop.abort();
+	});
 	pi.events.on(MULTI.switched, (data) => {
 		const d = data as { sessionId?: string; from?: string; to?: string; reason?: string; model?: string };
 		const entry = d.sessionId ? live.get(d.sessionId) : undefined;
@@ -200,6 +207,13 @@ export default function subagents(pi: ExtensionAPI) {
 		view.thinking = choice.thinking;
 		let release: (() => void) | undefined;
 		let leased: string | undefined;
+		// Our own stop signal: the caller's, plus Pi reloading or closing (see session_shutdown), so a
+		// run never outlives the extension that started it.
+		const stop = new AbortController();
+		const onCallerAbort = () => stop.abort();
+		if (signal?.aborted) stop.abort();
+		else signal?.addEventListener("abort", onCallerAbort, { once: true });
+		running.add(stop);
 		/** An account from the model's pool for this run (multi-account package), else the model as given. */
 		const pickModel = (sessionId: string): string | undefined => {
 			const got = askMulti(MULTI.acquire, { model: choice.ref, sessionId, owner: paths.file, label: `agent ${agent.name}` });
@@ -234,7 +248,7 @@ export default function subagents(pi: ExtensionAPI) {
 					return tools;
 				},
 				projectTrusted: ctx.isProjectTrusted(),
-				signal,
+				signal: stop.signal,
 				pickModel,
 				onStart: (info) => {
 					view.model = info.model;
@@ -250,15 +264,27 @@ export default function subagents(pi: ExtensionAPI) {
 			view.output = result.output;
 			if (result.error) view.error = result.error;
 		} catch (error) {
-			view.status = signal?.aborted ? "aborted" : "failed";
+			view.status = stop.signal.aborted ? "aborted" : "failed";
 			view.error = error instanceof Error ? error.message : String(error);
 		} finally {
+			// The lock first: after a /reload, this extension's `pi` throws ("ctx is stale"), and a lock
+			// released after such a call stayed held for good.
+			release?.();
+			running.delete(stop);
+			signal?.removeEventListener("abort", onCallerAbort);
 			if (leased) {
 				live.delete(leased);
-				pi.events.emit(MULTI.release, { sessionId: leased });
+				try {
+					pi.events.emit(MULTI.release, { sessionId: leased });
+				} catch {
+					// stale after a reload: the account package drops leases of ended runs by itself
+				}
 			}
-			release?.();
-			emit();
+			try {
+				emit();
+			} catch {
+				// the caller's display is gone (reload)
+			}
 		}
 	};
 

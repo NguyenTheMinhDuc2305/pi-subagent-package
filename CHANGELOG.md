@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.2]
+
+- Fixed: after `/reload` (or a session switch) while an agent ran in the background (e.g. started by the competition workflow), the agent kept running on the old extension and its session lock was never released (releasing came after a call that throws once the extension is stale). Every later run of that agent failed with `agent "…" is already running (process N)` until Pi was closed. Now the lock is released first, the calls after it cannot stop that, and agents started by an extension are stopped when Pi reloads or closes (their session keeps what they did and continues on the next call).
+- A lock of this Pi process that no running agent holds any more is taken over instead of blocking the agent.
+- Test: reloading Pi while an agent runs in the background (reproduced the stuck lock before the fix).
+
 ## [0.4.0]
 
 - `subagents:run` pi.events channel: another extension runs an agent directly and gets a structured result (`status`, `output`, `error`, `model`, `pool`, `switches`, `sessionFile`, `priorMessages`), with live progress through `onProgress` and cancellation through `signal`. Same sessions, model/account, MCP and lock as the `subagent` tool (one shared implementation).

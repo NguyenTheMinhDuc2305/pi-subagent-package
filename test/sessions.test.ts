@@ -61,3 +61,21 @@ test("one run per agent at a time; a lock left by a dead process is taken over",
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("a lock of this process whose run has ended (e.g. not released after /reload) is taken over; a live one is not", () => {
+	const dir = temp();
+	try {
+		const paths = sessionPaths(dir, "/p", "solver");
+		const live = acquireLock(paths, "solver");
+		assert.throws(() => acquireLock(paths, "solver"), /already running \(process \d+\)/, "a run of this process still holds it");
+		live();
+		// A run ended without releasing: its file names this process, but no run holds it.
+		writeFileSync(paths.lockFile, JSON.stringify({ pid: process.pid, startedAt: "2026-11-30T11:31:38.304Z" }));
+		const taken = acquireLock(paths, "solver");
+		assert.throws(() => acquireLock(paths, "solver"), /already running/);
+		taken();
+		assert.ok(!existsSync(paths.lockFile));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
